@@ -18,6 +18,7 @@ No MCP code lives here, so you can test it with plain Python.
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -68,8 +69,22 @@ def scanner_versions() -> dict[str, str]:
 
 
 def mask(value: str) -> str:
-    """Keep the first 4 characters, hide the rest. Never return a full secret."""
-    return value[:4] + "*" * max(len(value) - 4, 4)
+    """Show at most 4 characters (fewer for short values), hide the rest.
+    A 4-character password must not be shown in full."""
+    visible = min(4, len(value) // 4)
+    return value[:visible] + "*" * max(len(value) - visible, 4)
+
+
+def mask_secret_lines(findings: list[dict]) -> list[dict]:
+    """If a secret was found on a line, mask the evidence of EVERY finding on
+    that line, whatever its type (e.g. a debug rule firing on the same line
+    would otherwise show the full key)."""
+    secret_lines = {(f["file"], f["line"]) for f in findings
+                    if f["issue_type"] == "hardcoded-secret" and f["line"]}
+    for f in findings:
+        if (f["file"], f["line"]) in secret_lines and f["issue_type"] != "hardcoded-secret":
+            f["evidence"] = mask(f["evidence"])
+    return findings
 
 
 def read_line(file: Path, line_no: int) -> str:
@@ -111,8 +126,14 @@ def fingerprint(issue_type: str, file: str, rule: str, evidence: str) -> str:
 
 
 def add_ids(findings: list[dict]) -> list[dict]:
-    for f in findings:
-        f["id"] = fingerprint(f["issue_type"], f["file"], f["rule"], f["evidence"])
+    """Stable IDs. Identical findings in one file (e.g. the same vulnerable
+    call on two lines) would share a fingerprint, so repeats get -2, -3, ...
+    in line order: stable as long as their order doesn't change."""
+    seen: dict[str, int] = {}
+    for f in sorted(findings, key=lambda f: (f["file"], f["line"] or 0)):
+        base = fingerprint(f["issue_type"], f["file"], f["rule"], f["evidence"])
+        seen[base] = seen.get(base, 0) + 1
+        f["id"] = base if seen[base] == 1 else f"{base}-{seen[base]}"
     return findings
 
 
@@ -225,6 +246,8 @@ def run_semgrep(path: str, config: str = "p/default") -> list[dict]:
             "evidence": evidence[:200],
         }
         key = (finding["file"], finding["line"], finding["issue_type"])
+        if issue_type == "other":
+            key += (finding["rule"],)  # unclassified rules may be unrelated bugs: keep them apart
         if key not in merged or rank[finding["severity"]] < rank[merged[key]["severity"]]:
             merged[key] = finding
     return list(merged.values())
@@ -232,7 +255,7 @@ def run_semgrep(path: str, config: str = "p/default") -> list[dict]:
 
 # ---------------------------------------------------------------- osv-scanner
 
-def cvss_to_severity(score: str | None) -> str:
+def cvss_to_severity(score: float | str | None) -> str:
     try:
         value = float(score)
     except (TypeError, ValueError):
@@ -240,32 +263,66 @@ def cvss_to_severity(score: str | None) -> str:
     return "high" if value >= 7 else "medium" if value >= 4 else "low"
 
 
-def first_fixed_version(vulns: list[dict]) -> str | None:
-    """The lowest version that fixes *every* listed vulnerability."""
-    needed = []
+def first_fixed_version(vulns: list[dict], current: str) -> tuple[str | None, bool]:
+    """The lowest version above `current` that fixes every listed vulnerability.
+
+    For each vulnerability, only fixes *above the installed version* count:
+    a fix on an older release branch (e.g. 1.2.5 when 2.0.0 is installed)
+    doesn't help. Returns (version, complete); complete is False when some
+    vulnerability has no usable fix version, so the advice must not claim
+    to fix everything."""
+    try:
+        installed = Version(current)
+    except InvalidVersion:
+        return None, False
+    needed, complete = [], True
     for vuln in vulns:
-        fixes = [
-            event["fixed"]
-            for affected in vuln.get("affected", [])
-            for rng in affected.get("ranges", [])
-            for event in rng.get("events", [])
-            if "fixed" in event
-        ]
+        fixes = []
+        for affected in vuln.get("affected", []):
+            for rng in affected.get("ranges", []):
+                for event in rng.get("events", []):
+                    try:
+                        if "fixed" in event and Version(event["fixed"]) > installed:
+                            fixes.append(Version(event["fixed"]))
+                    except InvalidVersion:
+                        continue        # e.g. a git commit hash
+        if fixes:
+            needed.append(min(fixes))
+        else:
+            complete = False
+    return (str(max(needed)) if needed else None), complete
+
+
+def max_cvss(groups: list[dict]) -> float | None:
+    """Highest numeric CVSS score in osv-scanner's groups; None when unknown
+    (empty or non-numeric values never crash the scan)."""
+    scores = []
+    for g in groups:
         try:
-            if fixes:
-                needed.append(min(Version(f) for f in fixes))
-        except InvalidVersion:
+            scores.append(float(g.get("max_severity")))
+        except (TypeError, ValueError):
             continue
-    return str(max(needed)) if needed else None
+    return max(scores) if scores else None
 
 
 # Licenses that let you use a package in closed-source commercial software.
-PERMISSIVE = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC",
-              "0BSD", "Unlicense", "CC0-1.0", "PSF-2.0", "Python-2.0", "Zlib"}
+PERMISSIVE = {"MIT", "MIT-0", "MIT-CMU", "Apache-2.0", "BSD-1-Clause", "BSD-2-Clause",
+              "BSD-3-Clause", "BSD-3-Clause-Clear", "ISC", "0BSD", "Unlicense", "CC0-1.0",
+              "PSF-2.0", "Python-2.0", "Zlib", "HPND", "BSL-1.0", "X11", "NCSA",
+              "PostgreSQL", "Unicode-DFS-2016", "Unicode-3.0"}
 # Strong copyleft: distributing your product may require releasing its source.
 STRONG_COPYLEFT = ("GPL", "AGPL", "SSPL", "EUPL", "OSL")
 # Weak copyleft: obligations apply mainly to changes in the package itself.
 WEAK_COPYLEFT = ("LGPL", "MPL", "EPL", "CDDL")
+
+
+def spdx_permissive(expr: str) -> bool:
+    """'MIT', 'MIT OR Apache-2.0' (either is fine) and 'MIT AND BSD-3-Clause'
+    (both apply) are permissive; anything containing a non-permissive
+    license in every OR-alternative is not."""
+    expr = expr.strip().strip("()")
+    return any(all(part.strip("() ") in PERMISSIVE for part in re.split(r"\s+AND\s+", alt))
+               for alt in re.split(r"\s+OR\s+", expr))
 
 
 def license_findings(raw: dict, root: Path) -> list[dict]:
@@ -286,14 +343,16 @@ def license_findings(raw: dict, root: Path) -> list[dict]:
                 continue
             seen.add((name, version))
             licenses = pkg.get("licenses") or ["UNKNOWN"]
-            if all(lic in PERMISSIVE for lic in licenses):
+            if all(spdx_permissive(lic) for lic in licenses):
                 continue
             joined = " AND ".join(licenses)
-            # LGPL contains "GPL", so test weak copyleft first.
-            if any(lic.startswith(WEAK_COPYLEFT) for lic in licenses):
-                kind, severity = "weak copyleft", "low"
-            elif any(lic.startswith(STRONG_COPYLEFT) for lic in licenses):
+            # Worst license wins. ("LGPL-2.1".startswith("GPL") is False, so the
+            # strong-copyleft check can't misfire on LGPL.)
+            parts = [p for lic in licenses for p in re.split(r"\s+(?:AND|OR|WITH)\s+|[()]", lic) if p]
+            if any(p.startswith(STRONG_COPYLEFT) for p in parts):
                 kind, severity = "strong copyleft", "medium"
+            elif any(p.startswith(WEAK_COPYLEFT) for p in parts):
+                kind, severity = "weak copyleft", "low"
             else:
                 unknown.append((file, f"{name}=={version} ({joined})"))
                 continue
@@ -349,9 +408,9 @@ def run_osv(path: str) -> list[dict]:
             if not vulns:  # listed only for its license; no CVEs
                 continue
             groups = pkg.get("groups", [])
-            max_score = max((g.get("max_severity") or "0" for g in groups), key=float, default=None)
+            max_score = max_cvss(groups)
             cves = sorted({a for v in vulns for a in v.get("aliases", []) if a.startswith("CVE-")})
-            fixed = first_fixed_version(vulns)
+            fixed, complete = first_fixed_version(vulns, version)
             findings.append({
                 "scanner": "osv-scanner",
                 "rule": ", ".join(v["id"] for v in vulns[:5]),
@@ -360,7 +419,9 @@ def run_osv(path: str) -> list[dict]:
                 "file": file,
                 "line": None,
                 "message": (f"{name} {version} has {len(vulns)} known vulnerabilities"
-                            + (f"; upgrade to {fixed} or later" if fixed else "")),
+                            + (f"; upgrade to {fixed} or later" if fixed and complete else
+                               f"; {fixed} or later fixes some of them (not all have a published fix)" if fixed else
+                               "; no fixed version published")),
                 "evidence": f"{name}=={version}  CVEs: {', '.join(cves[:8]) or 'none listed'}",
             })
     return findings + license_findings(raw, root)
@@ -383,8 +444,8 @@ def run_gitleaks_history(path: str) -> list[dict]:
         report = Path(tmp) / "history.json"
         cmd = [find_binary("gitleaks"), "git", str(repo), "--report-format", "json",
                "--report-path", str(report), "--no-banner", "--exit-code", "0"]
-        if str(subdir) != ".":
-            cmd += [f"--log-opts=-- {subdir}"]  # only commits touching the audited folder
+        # Scan the whole history, then keep findings under the audited folder.
+        # (Passing the folder via --log-opts breaks on paths with spaces.)
         subprocess.run(cmd, capture_output=True, text=True, check=True)
         raw = json.loads(report.read_text() or "[]")
 
@@ -392,8 +453,12 @@ def run_gitleaks_history(path: str) -> list[dict]:
     grouped: dict[tuple, dict] = {}
     for item in raw:
         file = Path(item["File"])
-        file = str(file.relative_to(subdir)) if file.is_relative_to(subdir) else str(file)
-        key = (file, item["RuleID"])
+        if str(subdir) != ".":
+            if not file.is_relative_to(subdir):
+                continue  # outside the audited folder
+            file = file.relative_to(subdir)
+        file = str(file)
+        key = (file, item["RuleID"], item["Secret"])  # two different keys = two findings
         commit = f"{item['Commit'][:8]} ({item['Date'][:10]})"
         if key in grouped:
             grouped[key]["commits"].append(commit)

@@ -33,6 +33,7 @@ def rgb(hexv: str) -> RGBColor:
 
 
 def safe_filename(name: str) -> str:
+    name = re.sub(r"\.docx$", "", name.strip(), flags=re.IGNORECASE)  # "x.docx" -> "x", not "x-docx"
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     if not slug:
         raise ValueError("filename is empty after cleaning")
@@ -164,7 +165,12 @@ def build(results_dir: str, kind: str, filename: str, title: str, body: str, com
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{safe_filename(filename)}.docx"
     effective_date = effective_date or date.today().isoformat()
-    next_review = next_review or f"{date.today().year + 1}-{date.today():%m-%d}"
+    if not next_review:
+        today = date.today()
+        try:
+            next_review = today.replace(year=today.year + 1).isoformat()
+        except ValueError:                       # Feb 29 -> Feb 28 next year
+            next_review = today.replace(year=today.year + 1, day=28).isoformat()
 
     doc = Document()
     # Page setup and styles
@@ -196,7 +202,9 @@ def build(results_dir: str, kind: str, filename: str, title: str, body: str, com
     # Footer on every page: classification + title + version + page X of Y
     footer = section.footer.paragraphs[0]
     footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    text = brand["footer"].format(company=company, classification=classification, title=title, version=version)
+    values = {"company": company, "classification": classification, "title": title, "version": version}
+    # Unknown placeholders like {name} stay as written instead of crashing.
+    text = re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), brand["footer"])
     footer.add_run(f"{text} · Page ")
     add_field(footer, "PAGE")
     footer.add_run(" of ")

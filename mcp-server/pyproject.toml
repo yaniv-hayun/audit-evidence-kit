@@ -1,6 +1,6 @@
 [project]
 name = "audit-evidence-kit-mcp"
-version = "1.0.0"
+version = "1.1.0"
 description = "MCP server that runs security scanners, normalizes findings, and exports them for ticketing tools"
 requires-python = ">=3.11"
 license = "MIT"
@@ -13,3 +13,12 @@ dependencies = [
 # The scanners themselves are separate programs, not Python dependencies:
 #   brew install gitleaks semgrep osv-scanner trivy
 # (semgrep must NOT be installed here: it requires mcp<2.)
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["network: needs internet (run with -m network)", "scanners: needs gitleaks, semgrep, osv-scanner, trivy installed"]
+addopts = "-m 'not network'"

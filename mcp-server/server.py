@@ -123,7 +123,7 @@ def run_all_scans(path: str) -> ScanReport:
         except Exception as exc:  # one broken scanner shouldn't stop the audit
             errors[name] = str(exc)
 
-    findings = scanners.add_ids(scanners.dedupe(findings))  # merge same bug, then ID it
+    findings = scanners.add_ids(scanners.mask_secret_lines(scanners.dedupe(findings)))  # merge, mask, ID
     summary = {sev: sum(f["severity"] == sev for f in findings)
                for sev in ("high", "medium", "low")}
     return {"scanned_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -162,6 +162,15 @@ class ExportResult(TypedDict):
 DEFAULT_RESULTS_DIR = "audit-results"
 
 
+def require_absolute(results_dir: str) -> str:
+    """The server runs from the plugin's install folder, so a relative path
+    would put files there, not in the user's project. Insist on the absolute
+    output_dir that export_findings returns."""
+    if not Path(results_dir).expanduser().is_absolute():
+        raise ToolError(f"results_dir must be an absolute path (use output_dir from export_findings), got {results_dir!r}")
+    return results_dir
+
+
 @mcp.tool()
 def export_findings(
     path: str,
@@ -193,12 +202,16 @@ def export_findings(
     except OSError as exc:
         raise ToolError(f"Can't create results folder {out}: {exc.strerror}") from exc
 
-    rows = []
+    rows, seen = [], {}
     for f in findings:
         row = dict(f)
-        if not row.get("id"):  # manual-review finding: ID it the same stable way
-            row["id"] = scanners.fingerprint(row["issue_type"], row["file"],
-                                             "manual", row["evidence"])
+        if not row.get("id"):
+            # Manual finding or readiness gap: the source (e.g. "questionnaire E2")
+            # is stable across runs and tells similar gaps apart.
+            base = scanners.fingerprint(row["issue_type"], row["file"], row.get("source") or "manual",
+                                        row["evidence"])
+            seen[base] = seen.get(base, 0) + 1
+            row["id"] = base if seen[base] == 1 else f"{base}-{seen[base]}"
         rows.append(row)
     files = exporters.export(rows, str(out), ticketing, kind)
     return {"output_dir": str(out), "files": files,
@@ -216,7 +229,7 @@ def detect_branding(url: str, results_dir: str) -> dict:
     embed them reliably). Only images and colors are returned, never page
     text."""
     try:
-        return branding.detect(url, results_dir)
+        return branding.detect(url, require_absolute(results_dir))
     except branding.BrandingError as exc:
         raise ToolError(str(exc)) from exc
 
@@ -236,7 +249,8 @@ def save_branding(
     {company}, {classification}, {title}, {version}). A primary color too
     light to read on white is darkened automatically; the notes say so."""
     try:
-        return branding.save(results_dir, logo_path, primary_color, secondary_color, font, footer_text)
+        return branding.save(require_absolute(results_dir), logo_path, primary_color, secondary_color,
+                             font, footer_text)
     except branding.BrandingError as exc:
         raise ToolError(str(exc)) from exc
 
@@ -268,38 +282,44 @@ def generate_document(
     company must still decide (highlighted in yellow). Set legal_review=true
     for legal documents such as NDAs. Returns the file path."""
     try:
-        return documents.build(results_dir, kind, filename, title, body_markdown, company, owner,
+        return documents.build(require_absolute(results_dir), kind, filename, title, body_markdown, company, owner,
                                approver, version, effective_date, next_review, classification,
                                criteria, legal_review)
-    except (ValueError, branding.BrandingError) as exc:
+    except (ValueError, KeyError, branding.BrandingError) as exc:
         raise ToolError(str(exc)) from exc
 
 
-ROUTE_RE = re.compile(r"""@\w+\.route\(\s*["']([^"']+)["'](?:.*?methods\s*=\s*\[([^\]]*)\])?""")
+# @app.route("/x", methods=["POST"]) and Flask 2 shorthands: @app.post("/x"), @bp.get(...)
+ROUTE_RE = re.compile(r"""@\w+\.(route|get|post|put|patch|delete)\(\s*["']([^"']+)["'](?:.*?methods\s*=\s*[\[(]([^\])]*)[\])])?""")
 
 
 @mcp.tool()
 def list_endpoints(path: str) -> list[dict]:
-    """List every Flask HTTP endpoint (@app.route) in a folder, with file,
-    line, route and HTTP methods. Use during a security audit to check each
-    endpoint for missing authentication or input validation.
+    """List every Flask HTTP endpoint (@app.route, @app.get/post/put/patch/
+    delete, blueprints too) in a folder, with file, line, route and HTTP
+    methods. Use during a security audit to check each endpoint for missing
+    authentication. Only Flask is understood: for other frameworks, read the
+    code. `methods=` split across several lines is reported as GET: check it.
     """
-    root = Path(path).expanduser().resolve()
-    if not root.exists():
-        raise ValueError(f"Path not found: {root}")
+    try:
+        root = scanners.resolve_root(path)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
 
     endpoints = []
     for file in root.rglob("*.py"):
-        if SKIP_DIRS & set(file.parts):
+        if SKIP_DIRS & set(file.relative_to(root).parts):  # relative: the project may live under a .venv-named folder
             continue
         lines = file.read_text(errors="ignore").splitlines()
         for line_no, line in enumerate(lines, start=1):
             if match := ROUTE_RE.search(line):
-                methods = re.findall(r"[A-Z]+", match.group(2) or "") or ["GET"]
+                verb = match.group(1)
+                methods = ([verb.upper()] if verb != "route" else
+                           re.findall(r"[A-Z]+", match.group(3) or "") or ["GET"])
                 endpoints.append({
                     "file": str(file.relative_to(root)),
                     "line": line_no,
-                    "route": match.group(1),
+                    "route": match.group(2),
                     "methods": methods,
                 })
     return endpoints

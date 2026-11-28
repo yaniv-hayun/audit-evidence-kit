@@ -19,7 +19,7 @@ enough, because it stays in git history.
 
 ```python
 # Bad
-STRIPE_KEY = "sk_live_51Hxyz..."
+STRIPE_KEY = "sk_live_51Hxyz..."  # gitleaks:allow (documentation placeholder)
 
 # Good
 import os

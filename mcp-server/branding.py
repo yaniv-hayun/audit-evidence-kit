@@ -9,12 +9,13 @@ Security: the URL comes from the user and the website is untrusted.
     Claude, so a page can't inject instructions.
 """
 
+import http.client
 import io
 import ipaddress
 import json
 import re
-import shutil
 import socket
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,19 +37,49 @@ class BrandingError(Exception):
 
 # ---------------------------------------------------------------- safe fetching
 
+def public_ip(host: str, port: int) -> str:
+    """Resolve a host and return an IP only if EVERY address it resolves to is
+    public. Called at connection time (see SafeHTTP*Connection), so the IP we
+    check is the IP we connect to: a DNS server can't answer "public" during
+    the check and "169.254.169.254" during the connection (DNS rebinding)."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise BrandingError(f"Can't resolve {host}") from exc
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not ip.is_global:
+            raise BrandingError(f"Blocked: {host} resolves to a non-public address ({ip})")
+    return infos[0][4][0]
+
+
 def check_url(url: str) -> str:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise BrandingError(f"Only http(s) URLs are allowed: {url}")
-    try:
-        infos = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
-    except socket.gaierror as exc:
-        raise BrandingError(f"Can't resolve {parsed.hostname}") from exc
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
-            raise BrandingError(f"Blocked: {parsed.hostname} resolves to a non-public address ({ip})")
+    public_ip(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))  # fail early, clear message
     return url
+
+
+class SafeHTTPConnection(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.create_connection((public_ip(self.host, self.port), self.port), self.timeout)
+
+
+class SafeHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self):
+        sock = socket.create_connection((public_ip(self.host, self.port), self.port), self.timeout)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)  # TLS still checks the real hostname
+
+
+class SafeHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(SafeHTTPConnection, req)
+
+
+class SafeHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(SafeHTTPSConnection, req, context=ssl.create_default_context())
 
 
 class SafeRedirects(urllib.request.HTTPRedirectHandler):
@@ -59,7 +90,9 @@ class SafeRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-OPENER = urllib.request.build_opener(SafeRedirects)
+# No proxies: a proxy would make the connection for us and bypass the IP check.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), SafeHTTPHandler,
+                                     SafeHTTPSHandler, SafeRedirects)
 
 
 def fetch(url: str, limit: int, truncate: bool = False) -> tuple[bytes, str, str]:
@@ -171,7 +204,8 @@ def logo_colors(img: Image.Image, count: int = 2) -> list[str]:
     near-black and gray pixels (backgrounds and text)."""
     rgba = img.convert("RGBA")
     rgba.thumbnail((128, 128))
-    pixels = [p for p in rgba.getdata()
+    data = rgba.get_flattened_data() if hasattr(rgba, "get_flattened_data") else rgba.getdata()
+    pixels = [p for p in data
               if p[3] > 200 and max(p[:3]) - min(p[:3]) > 40 and 30 < sum(p[:3]) / 3 < 235]
     if not pixels:
         return []
@@ -214,9 +248,9 @@ def detect(url: str, results_dir: str) -> dict:
             ordered.append((source, absolute))
 
     out_dir = Path(results_dir).expanduser().resolve() / "branding" / "candidates"
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    out_dir.mkdir(parents=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("logo-*.png"):  # remove only our own previous candidates, nothing else
+        old.unlink()
 
     logos, skipped = [], []
     for source, asset_url in ordered[:10]:
@@ -239,7 +273,8 @@ def detect(url: str, results_dir: str) -> dict:
         width, height = img.size
         path = out_dir / f"logo-{len(logos) + 1}.png"
         img.convert("RGBA").save(path, "PNG")
-        visible = [p for p in img.convert("RGBA").resize((64, 64)).getdata() if p[3] > 128]
+        small = img.convert("RGBA").resize((64, 64))
+        visible = [p for p in (small.get_flattened_data() if hasattr(small, "get_flattened_data") else small.getdata()) if p[3] > 128]
         lum = (sum(0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2] for p in visible) / len(visible)) if visible else 255
         logos.append({
             "file": str(path), "source": source, "width": width, "height": height,
@@ -327,11 +362,16 @@ def save(results_dir: str, logo_path: str | None, primary: str | None, secondary
             raise BrandingError(f"Not a readable image: {src}") from exc
         saved_logo = out / "logo.png"
         img.convert("RGBA").save(saved_logo, "PNG")
-    branding = {"logo": str(saved_logo) if saved_logo else None, "font": font or "Calibri",
-                "footer": footer or "{company} · {classification} · {title} v{version}"}
-    for key, value, default in (("primary", primary, "#1F3864"), ("secondary", secondary, None)):
+    # Update only what was given: changing the footer must not drop the logo.
+    branding = load(results_dir)
+    if saved_logo:
+        branding["logo"] = str(saved_logo)
+    if font:
+        branding["font"] = font
+    if footer:
+        branding["footer"] = footer
+    for key, value in (("primary", primary), ("secondary", secondary)):
         if value is None:
-            branding[key] = default
             continue
         if not HEX.match(value.strip()):
             raise BrandingError(f"{key} color must be a hex code like #1F4E79, got {value!r}")

@@ -1,5 +1,8 @@
 # audit-evidence-kit
 
+[![tests](https://github.com/yaniv-hayun/audit-evidence-kit/actions/workflows/tests.yml/badge.svg)](https://github.com/yaniv-hayun/audit-evidence-kit/actions/workflows/tests.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A free Claude Code plugin that audits your code for security vulnerabilities
 and writes an **evidence report mapped to SOC 2 and ISO 27001:2022 controls**.
 
@@ -40,9 +43,31 @@ See a full sample report: [examples/vulnerable-app/audit-results/security-audit-
 
 ## Install
 
-**1. Prerequisites** (macOS; on Linux, install the same tools from their release pages):
+**1. Prerequisites:** [Claude Code](https://claude.com/claude-code), plus
+`uv` and the four scanners.
+
+macOS, or Linux with [Homebrew](https://brew.sh):
 ```bash
 brew install uv gitleaks semgrep osv-scanner trivy
+```
+
+Linux without Homebrew:
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh   # uv
+pipx install semgrep                              # semgrep (keep it out of other Python environments)
+```
+then install `gitleaks`, `osv-scanner` and `trivy` from their release pages
+([gitleaks](https://github.com/gitleaks/gitleaks/releases),
+[osv-scanner](https://github.com/google/osv-scanner/releases),
+[trivy](https://trivy.dev/latest/getting-started/installation/)) and put them
+on your `PATH`.
+
+Windows: use [WSL 2](https://learn.microsoft.com/windows/wsl/install) and
+follow the Linux steps.
+
+Check that everything is installed:
+```bash
+uv --version && gitleaks version && semgrep --version && osv-scanner --version && trivy --version
 ```
 
 **2. Add the plugin** in Claude Code:
@@ -81,7 +106,7 @@ Claude first asks what you want. You can pick **more than one**:
 
 | Option | What happens | Output |
 |---|---|---|
-| **Security scan** | 5 scanners + Claude's review of your code | `security-audit-report.md`, `security-findings*.csv` |
+| **Security scan** | 4 scanners + Claude's review of your code | `security-audit-report.md`, `security-findings*.csv` |
 | **SOC 2 Type II readiness** | A company questionnaire (roles, HR, access, engineering, vendors...), then a gap analysis against the Trust Services Criteria | `readiness-report.md`, `readiness-gaps*.csv`, `company-profile.md` |
 | **ISO 27001 readiness** | The same questionnaire plus ISO-specific questions (ISMS scope, Statement of Applicability, internal audit, management review) | Same files, mapped to ISO clauses and Annex A |
 
@@ -167,16 +192,28 @@ mcp-server/
   exporters.py         CSV and ticketing import files
   branding.py          logo and color detection from a website (SSRF-safe)
   documents.py         branded Word (.docx) rendering
+  tests/               automated tests (pytest)
   test_client.py       exercises the server without Claude
 examples/vulnerable-app/   deliberately vulnerable test target + sample report
+.github/workflows/     runs the tests on every pull request
+SECURITY.md            how to report a vulnerability privately
 ```
 
 ## Develop
 
 ```bash
-uv run --directory mcp-server test_client.py   # test the MCP server alone
-claude plugin validate .                       # check the manifests
+uv run --directory mcp-server pytest              # all tests (~30 seconds)
+uv run --directory mcp-server pytest -m network   # also check a real website (needs internet)
+uv run --directory mcp-server test_client.py      # run the MCP server alone and print its output
+claude plugin validate .                          # check the manifests
 ```
+
+The tests check the scanners against known answers on
+`examples/vulnerable-app` (every planted bug must be found), the CSV and
+ticketing exports, SSRF protection in the branding fetch, the Word documents,
+and the MCP server over the real protocol. Scanner tests are skipped if a
+scanner is not installed. In CI, a missing scanner fails the build.
+Every pull request runs the full suite on GitHub Actions.
 
 To try your local changes in Claude Code, disable the installed copy first
 (otherwise the plugin loads twice), then load the folder:
@@ -188,8 +225,9 @@ claude plugin enable audit-evidence-kit@audit-evidence-kit
 ```
 
 To release: bump `version` in `.claude-plugin/plugin.json`,
-`.claude-plugin/marketplace.json` and `mcp-server/pyproject.toml`, push, then
-`/plugin update audit-evidence-kit`.
+`.claude-plugin/marketplace.json` and `mcp-server/pyproject.toml`, merge, then
+create a GitHub release with a matching tag (for example `v1.1.0`). Users get
+it with `/plugin update audit-evidence-kit`.
 
 `examples/vulnerable-app` contains planted bugs. After any change, run the
 audit on it and check the report still finds all of them.
@@ -226,6 +264,11 @@ project names), review the osv-scanner row before running the audit.
 - **Reports list your unfixed vulnerabilities.** Don't commit them to a public
   repo; the skill suggests adding `audit-results/` to `.gitignore`. Each run overwrites the
   previous report and CSVs, so archive them first if you need history.
+
+## Reporting a vulnerability in this tool
+
+Please don't open a public issue. See [SECURITY.md](SECURITY.md) for how to
+report privately.
 
 ## Limitations
 

@@ -4,16 +4,21 @@
     "name": "yaniv-hayun"
   },
   "metadata": {
-    "description": "Free security audit plugin for Claude Code with SOC 2 and ISO 27001 evidence reports."
+    "description": "Free, local security audit and SOC 2 / ISO 27001 readiness plugin for Claude Code."
   },
   "plugins": [
     {
       "name": "audit-evidence-kit",
       "source": "./",
-      "description": "Runs gitleaks, semgrep and osv-scanner, verifies each finding, and maps it to SOC 2 and ISO 27001:2022 controls.",
+      "description": "Runs gitleaks, semgrep, osv-scanner and trivy, verifies each finding, maps it to SOC 2 and ISO 27001:2022, assesses compliance readiness, and writes branded Word policies and ticket import files.",
       "version": "1.1.0",
       "license": "MIT",
-      "category": "security"
+      "category": "security",
+      "author": {
+        "name": "yaniv-hayun",
+        "url": "https://github.com/yaniv-hayun"
+      },
+      "homepage": "https://github.com/yaniv-hayun/audit-evidence-kit"
     }
   ]
 }

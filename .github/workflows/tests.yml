@@ -1,0 +1,34 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # macOS: the documented platform, and every scanner has a Homebrew bottle.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0          # the git-history scan needs the full history
+          persist-credentials: false
+
+      - name: Install uv and the scanners
+        run: brew install uv gitleaks semgrep osv-scanner trivy
+
+      - name: Check every scanner is installed
+        # The scanner tests skip when a scanner is missing; in CI that must fail instead.
+        run: |
+          gitleaks version
+          semgrep --version
+          osv-scanner --version
+          trivy --version
+
+      - name: Run tests
+        run: uv run --directory mcp-server pytest -v

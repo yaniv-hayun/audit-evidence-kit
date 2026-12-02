@@ -1,5 +1,7 @@
 # audit-evidence-kit
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/yaniv-hayun-audit-evidence-kit-9tmpu6?v=d5637cbf47bd88b88680b44e0d99eaf1)](https://m8ven.ai/mcp/yaniv-hayun-audit-evidence-kit-9tmpu6?s=readme)
+
 A free Claude Code plugin that audits your code for security vulnerabilities
 and writes an **evidence report mapped to SOC 2 and ISO 27001:2022 controls**.
 

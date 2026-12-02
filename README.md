@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/yaniv-hayun/audit-evidence-kit/actions/workflows/tests.yml/badge.svg)](https://github.com/yaniv-hayun/audit-evidence-kit/actions/workflows/tests.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![M8ven Score](https://m8ven.ai/badge/mcp/yaniv-hayun-audit-evidence-kit-9tmpu6?v=d5637cbf47bd88b88680b44e0d99eaf1)](https://m8ven.ai/mcp/yaniv-hayun-audit-evidence-kit-9tmpu6?s=readme)
+[![M8ven Score](https://m8ven.ai/badge/mcp/yaniv-hayun-audit-evidence-kit-9tmpu6?v=162fe87135740b698f23a51f91e9030c)](https://m8ven.ai/mcp/yaniv-hayun-audit-evidence-kit-9tmpu6?s=readme)
 
 A free Claude Code plugin that audits your code for security vulnerabilities
 and writes an **evidence report mapped to SOC 2 and ISO 27001:2022 controls**.

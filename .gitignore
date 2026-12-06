@@ -7,3 +7,6 @@ audit-results/
 # ...except the public sample report.
 !examples/vulnerable-app/audit-results/
 .DS_Store
+
+# Private notes and plans (local only)
+docs/

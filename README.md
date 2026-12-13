@@ -4,8 +4,13 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![M8ven Score](https://m8ven.ai/badge/mcp/yaniv-hayun-audit-evidence-kit-9tmpu6?v=162fe87135740b698f23a51f91e9030c)](https://m8ven.ai/mcp/yaniv-hayun-audit-evidence-kit-9tmpu6?s=readme)
 
-A free Claude Code plugin that audits your code for security vulnerabilities
-and writes an **evidence report mapped to SOC 2 and ISO 27001:2022 controls**.
+**The free, local SOC 2 starter kit: from readiness to evidence.**
+
+A Claude Code plugin that collects **SOC 2 / ISO 27001 evidence from GitHub**
+(branch protection, PR approvals, direct pushes, 2FA, Dependabot, secret
+scanning, rule bypasses), assesses your readiness, writes branded policies,
+and audits your code for security vulnerabilities, all mapped to **SOC 2 and
+ISO 27001:2022 controls**.
 
 **Free. No signup, no account, nothing sent to us.** The scanners run on your
 machine, and Claude reviews the code under your existing Claude agreement.
@@ -45,11 +50,12 @@ See a full sample report: [examples/vulnerable-app/audit-results/security-audit-
 ## Install
 
 **1. Prerequisites:** [Claude Code](https://claude.com/claude-code), plus
-`uv` and the four scanners.
+`uv` and the four scanners. For GitHub evidence, also the
+[GitHub CLI](https://cli.github.com) (`gh`), logged in with `gh auth login`.
 
 macOS, or Linux with [Homebrew](https://brew.sh):
 ```bash
-brew install uv gitleaks semgrep osv-scanner trivy
+brew install uv gitleaks semgrep osv-scanner trivy gh
 ```
 
 Linux without Homebrew:
@@ -70,6 +76,8 @@ Check that everything is installed:
 ```bash
 uv --version && gitleaks version && semgrep --version && osv-scanner --version && trivy --version
 ```
+(You can skip this: the skill runs `check_setup` first and tells you exactly
+what is missing and how to install it.)
 
 **2. Add the plugin** in Claude Code:
 ```
@@ -77,7 +85,7 @@ uv --version && gitleaks version && semgrep --version && osv-scanner --version &
 /plugin install audit-evidence-kit@audit-evidence-kit
 ```
 Restart Claude Code, then run `/mcp`. You should see
-`plugin:audit-evidence-kit:scanners` connected with 11 tools.
+`plugin:audit-evidence-kit:scanners` connected with 14 tools.
 
 **3. Update** when a new version is released:
 ```
@@ -99,6 +107,7 @@ Then type the command:
 or just ask in plain English, for example:
 ```
 run a security audit on this project
+collect our SOC 2 evidence from GitHub
 check our SOC 2 readiness
 are we ready for ISO 27001?
 ```
@@ -108,6 +117,7 @@ Claude first asks what you want. You can pick **more than one**:
 | Option | What happens | Output |
 |---|---|---|
 | **Security scan** | 4 scanners + Claude's review of your code | `security-audit-report.md`, `security-findings*.csv` |
+| **GitHub evidence** | Read-only checks of your repository's GitHub settings and history (see [below](#github-evidence)), with every API response saved and hashed | `github-evidence-report.md`, `evidence/github/`, `control-failures*.csv` |
 | **SOC 2 Type II readiness** | A company questionnaire (roles, HR, access, engineering, vendors...), then a gap analysis against the Trust Services Criteria | `readiness-report.md`, `readiness-gaps*.csv`, `company-profile.md` |
 | **ISO 27001 readiness** | The same questionnaire plus ISO-specific questions (ISMS scope, Statement of Applicability, internal audit, management review) | Same files, mapped to ISO clauses and Annex A |
 
@@ -124,7 +134,7 @@ saved, so the next run only asks what changed. Readiness assessments find
 gaps before an auditor does; they're not an audit or a certification.
 
 In the same first message Claude also asks:
-- **which folder to scan** (security scan only; default: the current project),
+- **which folder to scan** (security scan and GitHub evidence; default: the current project),
 - **which ticketing system** you use: Jira, Linear, Asana, monday.com, or none,
 - **where to save the results**: default `audit-results/` inside the project,
   or any path you choose.
@@ -135,6 +145,11 @@ In the same first message Claude also asks:
 |---|---|
 | `security-audit-report.md` | Security scan evidence report |
 | `security-findings.csv` | Every scan finding, one row each; opens in any spreadsheet app |
+| `github-evidence-report.md` | GitHub evidence: each check, failed controls, bypasses to explain, access review |
+| `evidence/github/<date>/` | Raw GitHub API responses, `summary.md`, `pr-sample.csv`, `manifest.json` (SHA-256 of every file) |
+| `evidence/github/history.csv` | One row per check per run: over months, the proof that controls held through the Type II period |
+| `control-failures.csv` | Every failed GitHub check, one row each |
+| `history/` | A snapshot of each export, for the "Since last run" section (new / fixed / still open) |
 | `readiness-report.md` | SOC 2 / ISO 27001 gaps, roles to assign, open decisions, timeline |
 | `readiness-gaps.csv` | Every readiness gap, one row each |
 | `company-profile.md` | Your questionnaire answers, reused on the next run |
@@ -171,6 +186,42 @@ might be hostile.
 The full mapping and control titles are in
 [skills/security-audit/references/control-mapping.md](skills/security-audit/references/control-mapping.md).
 
+## GitHub evidence
+
+SOC 2 Type II auditors need proof that controls worked **during the whole
+audit period**, not just a policy. Paid platforms charge for collecting it;
+this does it locally, with your own `gh` login, **read-only** (it never
+changes a setting).
+
+| # | Check | Pass when | SOC 2 | ISO 27001:2022 |
+|---|---|---|---|---|
+| G1 | Default branch is protected | A ruleset or branch protection applies | CC8.1 | A.8.32 |
+| G2 | Reviews required before merge | ≥ 1 approval required | CC8.1 | A.8.32, A.8.25 |
+| G3 | Stale approvals dismissed | Enabled | CC8.1 | A.8.32 |
+| G4 | Force push and deletion blocked | Both blocked | CC8.1 | A.8.32 |
+| G5 | CODEOWNERS present and valid | File exists, no errors | CC8.1 | A.5.2 |
+| G6 | Merged PRs were approved | Every sampled PR approved by someone else, on its final commit | CC8.1 | A.8.32 |
+| G7 | No direct pushes | Every commit in the period came from a merged PR | CC8.1 | A.8.32 |
+| G8 | Organization requires 2FA | Enabled (n/a for personal accounts) | CC6.1 | A.5.17, A.8.5 |
+| G9 | Admins and collaborators listed | Evidence for the access review | CC6.2, CC6.3 | A.5.15, A.5.18 |
+| G10 | Deploy keys reviewed | No write key older than 1 year | CC6.1 | A.5.17 |
+| G11 | Dependabot alerts | On; no critical/high alert open > 30 days | CC7.1 | A.8.8 |
+| G12 | Secret scanning + push protection | Both on | CC6.1 | A.8.24 |
+| G13 | Code scanning | On; no high alert open > 30 days | CC7.1 | A.8.8, A.8.29 |
+| G14 | Actions token is read-only | `default_workflow_permissions = read` | CC6.1, CC8.1 | A.8.9 |
+| G16 | Rule bypasses explained | Every bypass in the last month listed, with a reason to fill in | CC8.1 | A.8.32 |
+| G17 | Bypass list is minimal | Only admins can bypass | CC8.1, CC6.3 | A.8.32, A.8.2 |
+
+**One-person team?** GitHub doesn't let you approve your own pull request, so
+G6 and G7 can't pass with one maintainer. The tool detects this and says so
+plainly, and recommends the compensating controls auditors accept for very
+small teams.
+
+GitHub only shows *current* settings, so evidence starts with your first run.
+Run it monthly: `evidence/github/history.csv` grows into the month-by-month
+proof. The skill can also add an optional monthly GitHub Actions workflow
+(read-only token, commits nothing, uploads the evidence as a private artifact).
+
 ## Repository layout
 
 ```
@@ -187,12 +238,17 @@ skills/security-audit/
     soc2-requirements.md      SOC 2 Type II policies, evidence, roles
     iso27001-requirements.md  ISO 27001 clauses 4-10, Annex A, ISO gaps
     policy-generation.md      branding steps and which documents to write
+    github-evidence.md        GitHub evidence procedure and report template
+    github-evidence-workflow.yml  optional monthly evidence workflow
 mcp-server/
   server.py            MCP tools (thin wrappers)
   scanners.py          runs the scanners, normalizes their output
   exporters.py         CSV and ticketing import files
   branding.py          logo and color detection from a website (SSRF-safe)
   documents.py         branded Word (.docx) rendering
+  github_evidence.py   read-only GitHub evidence collector (also a command-line tool)
+  setup_check.py       which tools are installed, gh login and scopes
+  run_history.py       run snapshots and "since last run" comparison
   tests/               automated tests (pytest)
   test_client.py       exercises the server without Claude
 examples/vulnerable-app/   deliberately vulnerable test target + sample report
@@ -204,7 +260,7 @@ SECURITY.md            how to report a vulnerability privately
 
 ```bash
 uv run --directory mcp-server pytest              # all tests (~30 seconds)
-uv run --directory mcp-server pytest -m network   # also check a real website (needs internet)
+uv run --directory mcp-server pytest -m network   # also a real website and this repo's GitHub evidence (needs internet + gh login)
 uv run --directory mcp-server test_client.py      # run the MCP server alone and print its output
 claude plugin validate .                          # check the manifests
 ```
@@ -247,6 +303,7 @@ before running it:
 | Nothing (download only) | trivy: check bundle on first run | Infrastructure-scanning rules |
 | Nothing | gitleaks | Runs fully offline |
 | Nothing (download only) | Your company website, only if you give its URL for branding | Fetches the homepage and logo images from your own machine; only images and colors are kept |
+| GitHub API requests (read-only), only if you choose GitHub evidence | **GitHub**, with your own `gh` login | Reads your repository's settings, PRs, commits and alert counts. Nothing is sent anywhere else. Secret-scanning alerts are never downloaded (the API returns the secrets in plain text) |
 | **Reports and CSVs** | **Your disk only** (`audit-results/` by default) | Never uploaded. Ticket files are imported into Jira, Linear, Asana or monday only if *you* import them |
 
 If your private package names are sensitive (they can reveal internal
@@ -264,7 +321,8 @@ project names), review the osv-scanner row before running the audit.
   characters stay visible (e.g. `sk_l****`) to show the key type.
 - **Reports list your unfixed vulnerabilities.** Don't commit them to a public
   repo; the skill suggests adding `audit-results/` to `.gitignore`. Each run overwrites the
-  previous report and CSVs, so archive them first if you need history.
+  previous report and CSVs; a small snapshot of each run's finding IDs and titles
+  (no evidence) is kept in `history/` for the "Since last run" comparison.
 
 ## Reporting a vulnerability in this tool
 
@@ -276,8 +334,10 @@ report privately.
 - This is a tool to **prepare** evidence, not a substitute for an auditor or a
   penetration test. Control mappings are a reasonable starting point; your
   auditor has the final word.
-- Static analysis only: no infrastructure, cloud configuration, or runtime
-  testing.
+- Static analysis and GitHub settings only: no cloud configuration or runtime
+  testing yet.
+- GitHub evidence covers one repository per run and starts on your first run
+  (GitHub keeps no settings history without Enterprise).
 - `list_endpoints` currently understands Flask routes only. Other frameworks
   are reviewed by reading the code.
 

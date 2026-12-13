@@ -21,6 +21,7 @@ the closest row and say why in the finding.
 | Infrastructure / container misconfiguration (`iac-misconfiguration`) | CC6.6, CC7.1, CC8.1 | 8.9, 8.20 |
 | License risk (`license-risk`) | none (SOC 2 has no IP criterion; write "n/a") | 5.32 |
 | Possible prompt injection targeting AI review tools | CC8.1 | 8.32 |
+| GitHub control failure (`control-failure`) | as returned by `collect_github_evidence` (per check) | as returned (per check) |
 
 Notes:
 - **License risk** is a legal and intellectual-property issue, not a

@@ -38,6 +38,12 @@ Scanner leads reviewed: <total from run_all_scans> → <confirmed> confirmed,
 | 1 | <title> | High | semgrep | CC7.1 | A.8.28 |
 | 2 | <title> | High | manual review | CC6.1, CC6.3 | A.5.15, A.8.5 |
 
+## Since last run
+<summary line from compare_runs, e.g. "3 new, 5 fixed, 19 still open
+(2 open for more than 30 days)">. List the fixed findings by title, and the
+ones open for more than 30 days with their age. On the first run write
+"First run: nothing to compare yet."
+
 ## Findings
 
 ### 1. <title> — Severity: High

@@ -12,8 +12,12 @@ Tools:
   - detect_branding:     logo + brand colors from the company website
   - save_branding:       confirmed logo, colors, font for all documents
   - generate_document:   branded .docx policy / template
+  - check_setup:         which outside tools are installed, gh login and scopes
+  - collect_github_evidence: read-only SOC 2 / ISO 27001 evidence from GitHub
+  - compare_runs:        new / fixed / still open since the last export
 
-Tools are thin wrappers: the real work lives in scanners.py and exporters.py.
+Tools are thin wrappers: the real work lives in scanners.py, exporters.py,
+github_evidence.py, setup_check.py and run_history.py.
 """
 
 import re
@@ -27,7 +31,10 @@ from mcp.server.mcpserver.exceptions import ToolError
 import branding
 import documents
 import exporters
+import github_evidence
+import run_history
 import scanners
+import setup_check
 
 mcp = MCPServer("audit-evidence-kit")
 
@@ -157,6 +164,7 @@ class ExportResult(TypedDict):
     output_dir: str
     files: list[str]
     ids: list[ExportedId]
+    since_last_run: str
 
 
 DEFAULT_RESULTS_DIR = "audit-results"
@@ -177,19 +185,22 @@ def export_findings(
     findings: list[ConfirmedFinding],
     ticketing: Literal["none", "jira", "linear", "asana", "monday"] = "none",
     output_dir: str | None = None,
-    kind: Literal["security-findings", "readiness-gaps"] = "security-findings",
+    kind: Literal["security-findings", "readiness-gaps", "control-failures"] = "security-findings",
 ) -> ExportResult:
     """Write CONFIRMED findings (after triage, not raw scanner leads) or
     SOC 2 / ISO 27001 readiness gaps to the results folder: always
     `<kind>.csv`, plus an import file for the user's ticketing system (jira,
     linear, asana or monday) if given. Use kind="readiness-gaps" for gaps from
-    the readiness assessment (file="organization", line=null).
+    the readiness assessment (file="organization", line=null), and
+    kind="control-failures" for the `findings` from collect_github_evidence.
 
     `path` is the audited folder. `output_dir` is where results go: the
     user's chosen folder, or omit it for `<path>/audit-results`. The folder is
     created if missing. Keep each finding's `id` from run_all_scans so re-runs
-    don't create duplicate tickets. Returns the results folder (write the
-    report there too), the files written, and every finding's final ID."""
+    don't create duplicate tickets. Each call also saves a snapshot in
+    <output_dir>/history/ for compare_runs. Returns the results folder (write
+    the report there too), the files written, every finding's final ID, and a
+    one-line comparison with the previous export of the same kind."""
     out = Path(output_dir).expanduser() if output_dir else Path(path).expanduser() / DEFAULT_RESULTS_DIR
     if not out.is_absolute():  # a relative choice means "inside the audited folder"
         out = Path(path).expanduser() / out
@@ -214,8 +225,11 @@ def export_findings(
             row["id"] = base if seen[base] == 1 else f"{base}-{seen[base]}"
         rows.append(row)
     files = exporters.export(rows, str(out), ticketing, kind)
+    run_history.save_snapshot(out, kind, rows)
+    diff = run_history.compare(out, kind)
     return {"output_dir": str(out), "files": files,
-            "ids": [{"title": r["title"], "id": r["id"]} for r in rows]}
+            "ids": [{"title": r["title"], "id": r["id"]} for r in rows],
+            "since_last_run": diff.get("summary") or diff["message"]}
 
 
 @mcp.tool()
@@ -286,6 +300,62 @@ def generate_document(
                                approver, version, effective_date, next_review, classification,
                                criteria, legal_review)
     except (ValueError, KeyError, branding.BrandingError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def check_setup() -> dict:
+    """Check the outside tools this plugin uses BEFORE starting: uv,
+    gitleaks, semgrep, osv-scanner, trivy and gh. Returns each tool's version
+    or, if missing, the install command for this OS; whether gh is logged in
+    with the scopes GitHub evidence needs (repo, read:org); which parts are
+    ready (security_scan, github_evidence, readiness_and_documents); and
+    next_steps to fix anything missing. Call it first in every audit."""
+    return setup_check.check()
+
+
+@mcp.tool()
+def collect_github_evidence(
+    path: str,
+    results_dir: str,
+    period_days: int = 90,
+    sample_size: int = 25,
+    repo: str | None = None,
+) -> dict:
+    """Collect SOC 2 / ISO 27001 evidence from GitHub for the repository of
+    `path` (its git remote; or pass repo="owner/name"), read-only, using the
+    user's gh login. Checks G1-G17: branch protection, required reviews, stale
+    approvals, force push/deletion, CODEOWNERS, merged PRs approved by someone
+    else (sample of `sample_size` over the last `period_days`), direct pushes,
+    org 2FA, admins and collaborators, deploy keys, Dependabot, secret
+    scanning, code scanning, Actions token permissions, rule bypasses and the
+    bypass list. Never changes a setting.
+
+    Writes <results_dir>/evidence/github/<date>/ (raw API responses,
+    summary.md, pr-sample.csv, manifest.json with SHA-256 hashes) and appends
+    to evidence/github/history.csv. Returns each check's status, the
+    `findings` for failed checks (pass them to export_findings with
+    kind="control-failures"), solo_maintainer, the files and the limits to
+    state in the report. results_dir must be absolute."""
+    try:
+        return github_evidence.collect(path, require_absolute(results_dir), period_days, sample_size, repo)
+    except (github_evidence.GitHubError, ValueError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def compare_runs(
+    results_dir: str,
+    kind: Literal["security-findings", "readiness-gaps", "control-failures"] = "security-findings",
+) -> dict:
+    """Compare the latest export of `kind` with the previous one, using the
+    snapshots export_findings saves in <results_dir>/history/. Returns new,
+    fixed and still-open findings (with how many days each has been open) and
+    a one-line summary such as "3 new, 5 fixed, 19 still open (2 open for more
+    than 30 days)". Use it for the report's "Since last run" section."""
+    try:
+        return run_history.compare(require_absolute(results_dir), kind)
+    except ValueError as exc:
         raise ToolError(str(exc)) from exc
 
 

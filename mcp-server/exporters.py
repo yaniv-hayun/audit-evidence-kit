@@ -6,8 +6,9 @@ Optionally also: <base>-jira.csv     (Jira CSV importer)
                  <base>-asana.csv    (Asana CSV importer)
                  <base>-monday.csv   (monday.com import)
 
-<base> is "security-findings" for scan results and "readiness-gaps" for
-SOC 2 / ISO 27001 readiness gaps, so the two never mix.
+<base> is "security-findings" for scan results, "readiness-gaps" for
+SOC 2 / ISO 27001 readiness gaps and "control-failures" for failed GitHub
+evidence checks, so they never mix.
 
 Formats follow each vendor's import docs (checked 2026-11):
   Jira:   only Summary is required; multiple labels = repeat the Labels column;
@@ -166,7 +167,7 @@ EXPORTERS = {"jira": export_jira, "linear": export_linear,
              "asana": export_asana, "monday": export_monday}
 
 
-BASE_NAMES = ("security-findings", "readiness-gaps")
+BASE_NAMES = ("security-findings", "readiness-gaps", "control-failures")
 
 
 def export(findings: list[dict], out_dir: str, ticketing: str = "none",

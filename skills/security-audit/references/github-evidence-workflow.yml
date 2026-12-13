@@ -1,0 +1,54 @@
+# Monthly GitHub evidence (audit-evidence-kit). Read-only: it never changes a
+# setting, never commits, and uploads the evidence as a private workflow
+# artifact. Save as .github/workflows/github-evidence.yml.
+#
+# Needs one secret, AEK_EVIDENCE_TOKEN: a fine-grained personal access token
+# for this repository with READ-ONLY access to Administration, Contents,
+# Metadata, Pull requests, Dependabot alerts and Code scanning alerts
+# (the default GITHUB_TOKEN can't read rulesets or security settings).
+name: github-evidence
+
+on:
+  schedule:
+    - cron: "17 6 1 * *"     # 06:17 UTC on the 1st of every month
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out audit-evidence-kit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yaniv-hayun/audit-evidence-kit
+          ref: v2.0.0
+          path: .aek
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Collect evidence (read-only)
+        env:
+          GH_TOKEN: ${{ secrets.AEK_EVIDENCE_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          uv run --directory .aek/mcp-server python github_evidence.py \
+            "$GITHUB_WORKSPACE" "$RUNNER_TEMP/aek-results" --repo "$REPO"
+
+      - name: Upload evidence as a private workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: github-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/aek-results/evidence/github/
+          retention-days: 90
+          if-no-files-found: error

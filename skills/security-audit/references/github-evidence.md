@@ -21,6 +21,22 @@ Call `collect_github_evidence` with:
 If it returns an error about the repository, tell the user what it says (no
 git remote on GitHub, not logged in, no access) and skip this part.
 
+## 2b. Screenshots (optional)
+Auditors often ask for a dated screenshot of each settings page; the API JSON
+stays the main proof. Ask the user with AskUserQuestion: **Add dated
+screenshots?** · **No, the API evidence is enough (Recommended for a first
+run)** · **Yes, I'll sign in to GitHub in a browser window**.
+
+If yes:
+- If `check_setup` showed `ready.github_screenshots` false, give the user the
+  `optional` install command and wait until they've run it.
+- Tell them first: a browser window will open; they sign in to GitHub
+  themselves (2FA included) within 5 minutes; the tool never sees their
+  password; the login is kept in a private folder for next time.
+- Call `capture_github_screenshots` with the results folder.
+- In the report, say which pages were captured, list `skipped` pages with
+  their reason, and give the `login_session` folder and how to delete it.
+
 ## 3. Export failed checks
 Pass the returned `findings` (unchanged, keep each `id`) to `export_findings`
 with `kind: "control-failures"`, the same ticketing system and `output_dir`.
@@ -38,7 +54,7 @@ Save `github-evidence-report.md` in the results folder:
 # GitHub Evidence Report — <repository> — <YYYY-MM-DD>
 
 **Collected:** <collected_at> by <gh_user> · **Period:** last <period_days> days
-**Evidence folder:** <files.folder> (raw API responses, SHA-256 manifest)
+**Evidence folder:** <files.folder> (raw API responses, SHA-256 manifest, screenshots if taken)
 
 ## Summary
 <n> pass · <n> fail · <n> to review · <n> n/a

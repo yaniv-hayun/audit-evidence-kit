@@ -85,7 +85,7 @@ what is missing and how to install it.)
 /plugin install audit-evidence-kit@audit-evidence-kit
 ```
 Restart Claude Code, then run `/mcp`. You should see
-`plugin:audit-evidence-kit:scanners` connected with 14 tools.
+`plugin:audit-evidence-kit:scanners` connected with 15 tools.
 
 **3. Update** when a new version is released:
 ```
@@ -146,7 +146,7 @@ In the same first message Claude also asks:
 | `security-audit-report.md` | Security scan evidence report |
 | `security-findings.csv` | Every scan finding, one row each; opens in any spreadsheet app |
 | `github-evidence-report.md` | GitHub evidence: each check, failed controls, bypasses to explain, access review |
-| `evidence/github/<date>/` | Raw GitHub API responses, `summary.md`, `pr-sample.csv`, `manifest.json` (SHA-256 of every file) |
+| `evidence/github/<date>/` | Raw GitHub API responses, `summary.md`, `pr-sample.csv`, `manifest.json` (SHA-256 of every file), and `screenshots/` if you chose them |
 | `evidence/github/history.csv` | One row per check per run: over months, the proof that controls held through the Type II period |
 | `control-failures.csv` | Every failed GitHub check, one row each |
 | `history/` | A snapshot of each export, for the "Since last run" section (new / fixed / still open) |
@@ -217,6 +217,17 @@ G6 and G7 can't pass with one maintainer. The tool detects this and says so
 plainly, and recommends the compensating controls auditors accept for very
 small teams.
 
+**Dated screenshots (optional).** Auditors often ask for a screenshot of each
+settings page. The tool opens a visible browser, **you sign in to GitHub
+yourself** (it never sees your password), and it captures the real pages:
+rulesets, CODEOWNERS, collaborators, code security, Actions, org 2FA and each
+sampled PR. A date strip (UTC time, URL, GitHub user) is added *below* each
+page, never over it, and every PNG's hash goes into the manifest. Needs a
+one-time browser download (~150 MB):
+`uvx --from playwright==1.65.2 playwright install chromium`.
+The login is kept in `~/.audit-evidence-kit/github-browser-profile` (owner-only),
+never in the results; delete that folder to sign out.
+
 GitHub only shows *current* settings, so evidence starts with your first run.
 Run it monthly: `evidence/github/history.csv` grows into the month-by-month
 proof. The skill can also add an optional monthly GitHub Actions workflow
@@ -247,6 +258,8 @@ mcp-server/
   branding.py          logo and color detection from a website (SSRF-safe)
   documents.py         branded Word (.docx) rendering
   github_evidence.py   read-only GitHub evidence collector (also a command-line tool)
+  screenshots.py       optional dated screenshots: page list, date strip, manifest
+  capture_github.py    the browser part (Playwright, run in its own process)
   setup_check.py       which tools are installed, gh login and scopes
   run_history.py       run snapshots and "since last run" comparison
   tests/               automated tests (pytest)
@@ -304,6 +317,7 @@ before running it:
 | Nothing | gitleaks | Runs fully offline |
 | Nothing (download only) | Your company website, only if you give its URL for branding | Fetches the homepage and logo images from your own machine; only images and colors are kept |
 | GitHub API requests (read-only), only if you choose GitHub evidence | **GitHub**, with your own `gh` login | Reads your repository's settings, PRs, commits and alert counts. Nothing is sent anywhere else. Secret-scanning alerts are never downloaded (the API returns the secrets in plain text) |
+| Nothing new (browser pages only), only if you choose screenshots | **GitHub**, in a browser you sign in to yourself | Opens your repository's settings and PR pages to capture them. Playwright and its browser are downloaded once from PyPI and Playwright's CDN |
 | **Reports and CSVs** | **Your disk only** (`audit-results/` by default) | Never uploaded. Ticket files are imported into Jira, Linear, Asana or monday only if *you* import them |
 
 If your private package names are sensitive (they can reveal internal

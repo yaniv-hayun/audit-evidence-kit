@@ -94,6 +94,15 @@ def gh_auth(gh: str | None) -> dict:
     return result
 
 
+def screenshots_ready() -> dict:
+    import screenshots   # imported here: it pulls in Pillow, which check() otherwise doesn't need
+    entry = {"name": "chromium (Playwright)", "installed": screenshots.browser_installed(),
+             "needed_for": "GitHub evidence screenshots (optional; Playwright itself is fetched by uv when used)"}
+    if not entry["installed"]:
+        entry["install"] = screenshots.INSTALL_BROWSER
+    return entry
+
+
 def check() -> dict:
     os_ = os_name()
     has_brew = shutil.which("brew") is not None
@@ -114,15 +123,20 @@ def check() -> dict:
     next_steps = [f"{t['name']}: {t['install']}" for t in missing]
     if "gh" in installed and auth.get("fix"):
         next_steps.append(f"gh login: {auth['fix']}")
+    shots = screenshots_ready()
+    if not shots["installed"]:
+        next_steps.append(f"(optional) screenshots browser: {shots['install']}")
     return {
         "os": os_,
         "homebrew": has_brew,
         "tools": tools,
         "gh_auth": auth,
+        "optional": [shots],
         "ready": {
             "security_scan": ready_scan,
             "github_evidence": ready_gh,
             "readiness_and_documents": True,   # pure Python: always available
+            "github_screenshots": ready_gh and shots["installed"],
         },
         "next_steps": next_steps,
     }

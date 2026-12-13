@@ -15,9 +15,10 @@ Tools:
   - check_setup:         which outside tools are installed, gh login and scopes
   - collect_github_evidence: read-only SOC 2 / ISO 27001 evidence from GitHub
   - compare_runs:        new / fixed / still open since the last export
+  - capture_github_screenshots: optional dated screenshots of the GitHub pages
 
 Tools are thin wrappers: the real work lives in scanners.py, exporters.py,
-github_evidence.py, setup_check.py and run_history.py.
+github_evidence.py, screenshots.py, setup_check.py and run_history.py.
 """
 
 import re
@@ -34,6 +35,7 @@ import exporters
 import github_evidence
 import run_history
 import scanners
+import screenshots
 import setup_check
 
 mcp = MCPServer("audit-evidence-kit")
@@ -356,6 +358,34 @@ def compare_runs(
     try:
         return run_history.compare(require_absolute(results_dir), kind)
     except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def capture_github_screenshots(
+    results_dir: str,
+    pr_numbers: list[int] | None = None,
+    login_timeout_seconds: int = 300,
+) -> dict:
+    """OPTIONAL extra for GitHub evidence: dated screenshots of the GitHub
+    pages behind each check (rulesets / branch protection, CODEOWNERS,
+    collaborators, code security, Actions permissions, org 2FA, and each
+    sampled PR). Run collect_github_evidence first: the screenshots go into
+    its latest evidence folder (screenshots/), with SHA-256 hashes added to
+    manifest.json and links in summary.md.
+
+    Opens a VISIBLE browser window: tell the user BEFORE calling that they
+    must sign in to GitHub in it themselves (2FA included) within
+    login_timeout_seconds; the tool never sees their password. Later runs
+    reuse the login, stored in an owner-only folder outside the results
+    (returned as login_session, with how to delete it). pr_numbers defaults to
+    the PRs sampled for G6. Pages that need admin access are skipped and
+    listed. results_dir must be absolute."""
+    if not 60 <= login_timeout_seconds <= 1800:
+        raise ToolError("login_timeout_seconds must be between 60 and 1800")
+    try:
+        return screenshots.capture(require_absolute(results_dir), pr_numbers, login_timeout_seconds)
+    except screenshots.ScreenshotError as exc:
         raise ToolError(str(exc)) from exc
 
 

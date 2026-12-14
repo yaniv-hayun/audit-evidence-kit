@@ -77,7 +77,7 @@ def scan_secrets(path: str) -> list[Finding]:
     """Scan a folder for hard-coded secrets (API keys, tokens, passwords,
     private keys) using gitleaks. Secrets in the results are masked.
     Returns normalized findings."""
-    return scanners.add_ids(scanners.run_gitleaks(path))
+    return scanners.add_ids(scanners.run_gitleaks(require_folder(path)))
 
 
 @mcp.tool()
@@ -85,7 +85,7 @@ def scan_code(path: str) -> list[Finding]:
     """Scan a folder's source code for vulnerabilities (injection, weak
     crypto, debug mode, sensitive logging, and more) using semgrep. Works for
     most languages. Returns normalized findings, one per bug per line."""
-    return scanners.add_ids(scanners.run_semgrep(path))
+    return scanners.add_ids(scanners.run_semgrep(require_folder(path)))
 
 
 @mcp.tool()
@@ -93,7 +93,7 @@ def scan_git_history(path: str) -> list[Finding]:
     """Scan the git history of a folder for secrets that were committed in
     the past, even if they were later deleted. Secrets are masked. Returns
     one finding per secret, listing the commits that contain it."""
-    return scanners.add_ids(scanners.run_gitleaks_history(path))
+    return scanners.add_ids(scanners.run_gitleaks_history(require_folder(path)))
 
 
 @mcp.tool()
@@ -102,7 +102,7 @@ def scan_dependencies(path: str) -> list[Finding]:
     go.mod, ...) using osv-scanner for (1) packages with known CVEs, with the
     version that fixes them, and (2) license risks: copyleft or unknown
     licenses."""
-    return scanners.add_ids(scanners.run_osv(path))
+    return scanners.add_ids(scanners.run_osv(require_folder(path)))
 
 
 @mcp.tool()
@@ -111,7 +111,7 @@ def scan_infrastructure(path: str) -> list[Finding]:
     Terraform, Kubernetes, CloudFormation, Helm) for misconfigurations such
     as containers running as root, public storage buckets, or open firewall
     rules, using trivy."""
-    return scanners.add_ids(scanners.run_trivy_config(path))
+    return scanners.add_ids(scanners.run_trivy_config(require_folder(path)))
 
 
 @mcp.tool()
@@ -121,6 +121,7 @@ def run_all_scans(path: str) -> ScanReport:
     in a security audit. Returns findings, a summary, and any scanner that
     failed (the others still run). Findings are leads, not verdicts: confirm
     each one by reading the code."""
+    path = require_folder(path)
     findings, errors = [], {}
     for name, run in [("gitleaks", scanners.run_gitleaks),
                       ("gitleaks-history", scanners.run_gitleaks_history),
@@ -178,7 +179,23 @@ def require_absolute(results_dir: str) -> str:
     output_dir that export_findings returns."""
     if not Path(results_dir).expanduser().is_absolute():
         raise ToolError(f"results_dir must be an absolute path (use output_dir from export_findings), got {results_dir!r}")
-    return results_dir
+    check_top_folder(results_dir)
+    return str(Path(results_dir).expanduser())
+
+
+def check_top_folder(path: str) -> None:
+    """A results folder may not exist yet, but '/Desktop/x' (meant: ~/Desktop/x)
+    would try to create a folder at the disk root: refuse it with the likely path."""
+    if hint := scanners.home_hint(path):
+        raise ToolError(f"{path} isn't under an existing top-level folder.{hint} Use the full path.")
+
+
+def require_folder(path: str) -> str:
+    """The folder to audit must exist; suggest ~/... when '/Dev/x' was typed."""
+    try:
+        return str(scanners.resolve_root(path))
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
 
 
 @mcp.tool()
@@ -203,6 +220,9 @@ def export_findings(
     <output_dir>/history/ for compare_runs. Returns the results folder (write
     the report there too), the files written, every finding's final ID, and a
     one-line comparison with the previous export of the same kind."""
+    path = require_folder(path)
+    if output_dir:
+        check_top_folder(output_dir)
     out = Path(output_dir).expanduser() if output_dir else Path(path).expanduser() / DEFAULT_RESULTS_DIR
     if not out.is_absolute():  # a relative choice means "inside the audited folder"
         out = Path(path).expanduser() / out
@@ -326,17 +346,19 @@ def collect_github_evidence(
 ) -> dict:
     """Collect SOC 2 / ISO 27001 evidence from GitHub for the repository of
     `path` (its git remote; or pass repo="owner/name"), read-only, using the
-    user's gh login. Checks G1-G17: branch protection, required reviews, stale
+    user's gh login. Checks G1-G18: branch protection, required reviews, stale
     approvals, force push/deletion, CODEOWNERS, merged PRs approved by someone
     else (sample of `sample_size` over the last `period_days`), direct pushes,
     org 2FA, admins and collaborators, deploy keys, Dependabot, secret
     scanning, code scanning, Actions token permissions, rule bypasses and the
-    bypass list. Never changes a setting.
+    bypass list, and commit authors who aren't collaborators. Never changes a
+    setting.
 
     Writes <results_dir>/evidence/github/<date>/ (raw API responses,
     summary.md, pr-sample.csv, manifest.json with SHA-256 hashes) and appends
     to evidence/github/history.csv. Returns each check's status, the
-    `findings` for failed checks (pass them to export_findings with
+    `findings` for failed checks plus access-review items (issue_type
+    access-review; pass them all to export_findings with
     kind="control-failures"), solo_maintainer, the files and the limits to
     state in the report. results_dir must be absolute."""
     try:
@@ -366,6 +388,7 @@ def capture_github_screenshots(
     results_dir: str,
     pr_numbers: list[int] | None = None,
     login_timeout_seconds: int = 300,
+    pr_screenshots: int = 5,
 ) -> dict:
     """OPTIONAL extra for GitHub evidence: dated screenshots of the GitHub
     pages behind each check (rulesets / branch protection, CODEOWNERS,
@@ -378,29 +401,45 @@ def capture_github_screenshots(
     must sign in to GitHub in it themselves (2FA included) within
     login_timeout_seconds; the tool never sees their password. Later runs
     reuse the login, stored in an owner-only folder outside the results
-    (returned as login_session, with how to delete it). pr_numbers defaults to
-    the PRs sampled for G6. Pages that need admin access are skipped and
-    listed. results_dir must be absolute."""
+    (returned as login_session, with how to delete it). PR pages: pr_numbers,
+    or else `pr_screenshots` (default 5, 0 for none) of the PRs sampled for
+    G6, spread evenly; pr-sample.csv already proves every sampled PR. Pages
+    that need admin access are skipped and listed. results_dir must be absolute."""
     if not 60 <= login_timeout_seconds <= 1800:
         raise ToolError("login_timeout_seconds must be between 60 and 1800")
+    check_pr_screenshots(pr_screenshots)
     try:
-        return screenshots.capture(require_absolute(results_dir), pr_numbers, login_timeout_seconds)
+        return screenshots.capture(require_absolute(results_dir), pr_numbers, login_timeout_seconds,
+                                   pr_screenshots=pr_screenshots)
     except screenshots.ScreenshotError as exc:
         raise ToolError(str(exc)) from exc
 
 
+def check_pr_screenshots(n: int) -> None:
+    if not 0 <= n <= 100:
+        raise ToolError("pr_screenshots must be between 0 and 100")
+
+
 @mcp.tool()
-def plan_github_screenshots(results_dir: str, pr_numbers: list[int] | None = None) -> dict:
+def plan_github_screenshots(results_dir: str, pr_numbers: list[int] | None = None,
+                            pr_screenshots: int = 5) -> dict:
     """For screenshots taken in the user's OWN Chrome with Claude in Chrome
     (instead of capture_github_screenshots' separate browser): returns the
-    GitHub pages to capture, each with a `name`, `check` and candidate `urls`
-    (try them in order; CODEOWNERS has several). Run collect_github_evidence
-    first. Then, for each page: open it, take a screenshot saved to disk, and
-    pass the files to add_github_screenshots. Never type a password or
-    approve a sign-in / 'Confirm access' prompt: ask the user to do it.
-    pr_numbers defaults to the PRs sampled for G6. results_dir must be absolute."""
+    GitHub pages to capture, in order, each with a `name`, `check` and
+    candidate `urls` (try them in order; CODEOWNERS has several). A page with
+    `scroll_to` needs its own screenshot after scrolling to the first of those
+    headings found on the page. The first page usually asks for 'Confirm
+    access' (`may_ask_confirm_access`). `ready_check_js` returns "waiting"
+    while GitHub needs the person (sign-in or Confirm access) and
+    "ready <login>" after: tell the user once, then poll it every few seconds
+    and continue by yourself. Never type a password or approve a prompt.
+    Take every screenshot at full size (no `scale`): add_github_screenshots
+    refuses images under `min_width` px. Run collect_github_evidence first.
+    PR pages: pr_numbers, or else `pr_screenshots` (default 5, 0 for none) of
+    the PRs sampled for G6, spread evenly. results_dir must be absolute."""
+    check_pr_screenshots(pr_screenshots)
     try:
-        return screenshots.plan(require_absolute(results_dir), pr_numbers)
+        return screenshots.plan(require_absolute(results_dir), pr_numbers, pr_screenshots)
     except screenshots.ScreenshotError as exc:
         raise ToolError(str(exc)) from exc
 
@@ -429,8 +468,9 @@ def add_github_screenshots(
     PNG into screenshots/, a date strip added below each page (time, user,
     URL, method), SHA-256 hashes in manifest.json and links in summary.md.
     `github_user` is the GitHub login shown as signed in on the pages.
-    List pages you couldn't capture in `skipped` with the reason.
-    results_dir must be absolute."""
+    List pages you couldn't capture in `skipped` with the reason. Images
+    narrower than 1000px are refused (nothing is saved): retake them without
+    `scale`. results_dir must be absolute."""
     try:
         return screenshots.add_external(require_absolute(results_dir), github_user, list(shots), list(skipped or []))
     except screenshots.ScreenshotError as exc:

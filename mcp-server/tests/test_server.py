@@ -62,3 +62,29 @@ def test_branding_ssrf_attempt_returns_a_clean_error(tmp_path):
         return await s.call_tool("detect_branding", {"url": "http://169.254.169.254", "results_dir": str(tmp_path)})
     result = call(go)
     assert result.is_error and "non-public" in result.content[0].text
+
+
+# ---------------------------------------------------------------- 2.0.1: '/Dev/x' typed for '~/Dev/x'
+
+def test_missing_folder_suggests_the_home_folder(tmp_path, monkeypatch):
+    import scanners
+    from mcp.server.mcpserver.exceptions import ToolError
+    import server
+    (tmp_path / "Dev" / "Leanback").mkdir(parents=True)
+    (tmp_path / "Desktop").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(ToolError, match=f"Did you mean {tmp_path}/Dev/Leanback"):
+        server.require_folder("/Dev/Leanback")
+    with pytest.raises(ToolError, match=f"Did you mean {tmp_path}/Desktop/Leanback Git"):
+        server.require_absolute("/Desktop/Leanback Git")
+    with pytest.raises(ValueError, match="Not a folder"):   # no hint when home has no such folder either
+        scanners.resolve_root("/Nowhere-xyz/project")
+    assert scanners.home_hint("/Nowhere-xyz/project") == ""
+    assert server.require_absolute(str(tmp_path / "new-results")) == str(tmp_path / "new-results")   # may not exist yet
+    assert server.require_folder(str(tmp_path / "Dev" / "Leanback")) == str((tmp_path / "Dev" / "Leanback").resolve())
+
+
+def test_missing_folder_is_not_reported_as_gh_missing():
+    import github_evidence
+    with pytest.raises(github_evidence.GitHubError, match="Not a folder"):
+        github_evidence.detect_repo("/Nowhere-xyz/project")

@@ -397,3 +397,67 @@ def test_command_line_reports_errors_with_exit_code_2(tmp_path, monkeypatch, cap
     monkeypatch.setattr(g, "collect", boom)
     assert g.main([str(tmp_path), str(tmp_path / "out")]) == 2
     assert "gh auth login" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- 2.0.1: full lists, G18, access-review items
+
+def test_tickets_get_the_full_list_summary_stays_short(tmp_path):
+    routes = good_org()
+    routes["graphql:prs"] = [pr(n, reviews=[]) for n in range(1, 21)]
+    routes["graphql:commits"] = [commit(f"{n:040d}") for n in range(1, 21)]
+    result, _ = run(routes, tmp_path)
+    checks = {c["id"]: c["detail"] for c in result["checks"]}
+    findings = {f["title"][:3].rstrip(":"): f["evidence"] for f in result["findings"]}
+    assert "and 5 more (all in pr-sample.csv)" in checks["G6"] and "#20 " not in checks["G6"]
+    assert "#20 (no approval)" in findings["G6"] and "more" not in findings["G6"]
+    assert "and 5 more (all in raw/G7-default-branch-commits.json)" in checks["G7"]
+    assert "0000000020" in findings["G7"] and "more" not in findings["G7"]
+
+
+def test_unknown_commit_authors_need_review_g18(tmp_path):
+    routes = good_org()
+    stranger = commit("c", 1)
+    stranger["author"] = {"name": "Yaniv", "user": {"login": "yaniv-fraud-pulse"}}
+    unlinked = commit("d", 2)
+    unlinked["author"] = {"name": "laptop-user", "user": None}
+    bot = commit("e", 2)
+    bot["author"] = {"name": "dependabot[bot]", "user": None}
+    routes["graphql:commits"] = [commit("a", 1), stranger, unlinked, bot]
+    result, _ = run(routes, tmp_path)
+    g18 = next(c for c in result["checks"] if c["id"] == "G18")
+    assert g18["status"] == "warn"
+    assert "yaniv-fraud-pulse (not a collaborator): 1 commit(s)" in g18["detail"]
+    assert "laptop-user (git name, not linked to a GitHub account)" in g18["detail"]
+    assert "dependabot" not in g18["detail"]
+    item = next(f for f in result["findings"] if f["title"].startswith("G18"))
+    assert item["issue_type"] == "access-review" and item["severity"] == "low"
+
+
+def test_known_authors_pass_g18(tmp_path):
+    result, _ = run(good_org(), tmp_path)
+    assert status(result)["G18"] == "pass"
+
+
+@pytest.mark.parametrize("a, b, same", [
+    ("Amitambr", "Amitambar98", True), ("jdoe", "JDoe2", True), ("alice", "bob", False),
+    ("john-smith", "john-smithers", True), ("yaniv-hayun", "yaniv-fraud-pulse", False), ("ab", "abc", False)])
+def test_possible_duplicate_accounts(a, b, same):
+    assert bool(g.possible_duplicates([a, b])) is same
+
+
+def test_access_review_items_are_exported_with_stable_ids(tmp_path):
+    routes = good_org()
+    routes[f"repos/{REPO}"].body["owner"]["type"] = "User"
+    routes[f"repos/{REPO}/collaborators?affiliation=all"] = Response(200, [
+        {"login": "alice", "type": "User", "role_name": "admin", "permissions": {"admin": True, "push": True}},
+        {"login": "Amitambr", "type": "User", "role_name": "write", "permissions": {"push": True}},
+        {"login": "Amitambar98", "type": "User", "role_name": "write", "permissions": {"push": True}}])
+    result, _ = run(routes, tmp_path)
+    items = {f["title"]: f for f in result["findings"] if f["issue_type"] == "access-review"}
+    assert "Amitambar98 / Amitambr" in items["G9: Possible duplicate accounts"]["evidence"]
+    twofa = items["G8: Confirm 2FA for everyone with write access"]
+    assert "Amitambar98, Amitambr, alice" in twofa["evidence"]
+    again, _ = run(routes, tmp_path / "second")
+    assert {f["id"] for f in again["findings"]} == {f["id"] for f in result["findings"]}
+    g9 = next(c for c in result["checks"] if c["id"] == "G9")
+    assert "Possibly the same person" in g9["detail"]

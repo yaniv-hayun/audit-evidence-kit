@@ -264,3 +264,75 @@ def test_both_methods_record_which_one_was_used(evidence):
     screenshots.capture(str(out), runner=fake_runner())
     manifest = json.loads((folder / "manifest.json").read_text())
     assert manifest["screenshots"]["method"] == screenshots.METHODS["playwright"]
+
+
+# ---------------------------------------------------------------- release fixes: size, scroll, Confirm access
+
+def test_confirm_access_page_comes_first(evidence):
+    _, folder = evidence
+    manifest = json.loads((folder / "manifest.json").read_text())
+    first = screenshots.build_pages(folder, manifest)[0]
+    assert first["name"] == "G9-collaborators" and first["may_ask_confirm_access"] is True
+
+
+def test_below_the_fold_sections_get_their_own_chrome_page(evidence):
+    out, folder = evidence
+    pages = {p["name"]: p for p in screenshots.plan(str(out))["pages"]}
+    assert "Workflow permissions" in pages["G14-workflow-permissions"]["scroll_to"]
+    assert pages["G12-secret-scanning"]["urls"] == pages["G11-G12-code-security"]["urls"]
+
+
+def test_full_page_capture_skips_the_scroll_pages(evidence):
+    out, _ = evidence
+    seen = []
+    runner = fake_runner()
+    result = screenshots.capture(str(out), runner=lambda spec, timeout: (seen.extend(spec["pages"]),
+                                                                          runner(spec, timeout))[1])
+    assert seen and not any(p.get("scroll_to") for p in seen)
+    assert "G14-actions-permissions" in {p["name"] for p in seen}
+    assert len(result["captured"]) == len(seen)
+
+
+def test_plan_gives_the_ready_check_and_min_width(evidence):
+    out, _ = evidence
+    result = screenshots.plan(str(out))
+    js = result["ready_check_js"]
+    assert "user-login" in js and "/sessions/sudo" in js and "Confirm access" in js
+    assert "'waiting'" in js and "'ready '" in js
+    assert result["min_width"] == screenshots.MIN_WIDTH
+
+
+def test_small_screenshots_are_refused_and_nothing_is_saved(evidence, tmp_path):
+    out, folder = evidence
+    good = chrome_shot(tmp_path, "G9-collaborators")
+    small = tmp_path / "chrome-tmp" / "small.jpg"
+    Image.new("RGB", (470, 231), (255, 255, 255)).save(small, "JPEG")
+    before = (folder / "manifest.json").read_text()
+    with pytest.raises(screenshots.ScreenshotError, match=r"G6-pr-11 \(470x231\).*without `scale`"):
+        screenshots.add_external(str(out), "alice", [good, {"name": "G6-pr-11", "file": str(small)}])
+    assert not (folder / "screenshots").exists()
+    assert (folder / "manifest.json").read_text() == before
+
+
+# ---------------------------------------------------------------- 5 PR screenshots by default
+
+def test_spread_picks_evenly_and_keeps_both_ends():
+    items = list(range(100, 125))   # a 25-PR sample
+    assert screenshots.spread(items, 5) == [100, 106, 112, 118, 124]
+    assert screenshots.spread(items, 0) == []
+    assert screenshots.spread(items, 1) == [112]
+    assert screenshots.spread([1, 2], 5) == [1, 2]
+
+
+def test_only_five_sampled_prs_are_screenshotted_by_default(evidence, monkeypatch):
+    out, folder = evidence
+    monkeypatch.setattr(screenshots, "sampled_prs", lambda f: list(range(100, 125)))
+    prs = lambda pages: [p["name"] for p in pages if p["check"] == "G6"]
+    assert prs(screenshots.plan(str(out))["pages"]) == [f"G6-pr-{n}" for n in (100, 106, 112, 118, 124)]
+    assert len(prs(screenshots.plan(str(out), pr_screenshots=25)["pages"])) == 25
+    assert prs(screenshots.plan(str(out), pr_screenshots=0)["pages"]) == []
+    assert prs(screenshots.plan(str(out), pr_numbers=[7])["pages"]) == ["G6-pr-7"]   # explicit list wins
+    seen = []
+    runner = fake_runner()
+    screenshots.capture(str(out), runner=lambda spec, timeout: (seen.extend(spec["pages"]), runner(spec, timeout))[1])
+    assert len(prs(seen)) == 5

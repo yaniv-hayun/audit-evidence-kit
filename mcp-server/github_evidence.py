@@ -81,6 +81,21 @@ CHECKS: dict[str, CheckDef] = {
                     "Write down a reason for each bypass in a monthly review, and stop bypassing for routine changes."),
     "G17": CheckDef("Bypass list is minimal", "medium", ("CC8.1", "CC6.3"), ("A.8.32", "A.8.2"),
                     "Limit the ruleset bypass list to repository/organization admins."),
+    "G18": CheckDef("Commit authors are known collaborators", "low", ("CC6.2", "CC6.3"), ("A.5.16", "A.5.18"),
+                    "Find out who each unknown author is: a second account or git identity of a collaborator (use "
+                    "one identity, linked to the GitHub account), a former collaborator (normal history), or someone "
+                    "who pushed with another person's credentials (investigate)."),
+}
+
+# Access-review items: not failed controls but questions a person must answer. They
+# are exported with the control failures (issue_type access-review) so they get tracked.
+REVIEW_ITEMS = {
+    "G9-duplicates": ("G9: Possible duplicate accounts", ("CC6.2", "CC6.3"), ("A.5.16", "A.5.18"),
+                      "Confirm whether these accounts belong to one person; remove the one that isn't used."),
+    "G8-2fa": ("G8: Confirm 2FA for everyone with write access", ("CC6.1",), ("A.5.17", "A.8.5"),
+               "Personal-account repositories can't require 2FA: ask each person to confirm 2FA is on "
+               "(github.com/settings/security) and keep their confirmation, or move the repository to an "
+               "organization that requires 2FA."),
 }
 
 
@@ -197,6 +212,10 @@ def message(resp: Response) -> str:
 def detect_repo(path: str) -> str:
     """owner/name of the GitHub repo that `path` belongs to (its git remote)."""
     try:
+        path = str(scanners.resolve_root(path))   # a missing cwd would look like "gh is not installed"
+    except ValueError as exc:
+        raise GitHubError(str(exc)) from exc
+    try:
         proc = subprocess.run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
                               cwd=path, capture_output=True, text=True, timeout=60)
     except FileNotFoundError as exc:
@@ -249,7 +268,7 @@ query($owner: String!, $name: String!, $ref: String!, $since: GitTimestamp!, $af
         pageInfo { hasNextPage endCursor }
         nodes {
           oid committedDate messageHeadline
-          author { user { login } }
+          author { name user { login } }
           associatedPullRequests(first: 5) { nodes { number merged baseRefName } }
         }
       }
@@ -270,6 +289,8 @@ class Collector:
         self.pr_sample: list[dict] = []
         self.notes: list[str] = []
         self.solo = False
+        self.collaborator_logins: set[str] | None = None   # G9, used by G18
+        self.commits: list[dict] | None = None             # G7, used by G18
 
     # ------------------------------------------------ helpers
     def add(self, check_id: str, status: str, detail: str, evidence: list[str], **data) -> None:
@@ -295,7 +316,7 @@ class Collector:
         self.private = bool(repo.body.get("private"))
 
         for step in (self.branch_rules, self.codeowners, self.access, self.pull_requests,
-                     self.direct_pushes, self.org_2fa, self.deploy_keys, self.dependabot,
+                     self.direct_pushes, self.commit_authors, self.org_2fa, self.deploy_keys, self.dependabot,
                      self.secret_scanning, self.code_scanning, self.actions, self.bypasses):
             try:
                 step()
@@ -431,6 +452,7 @@ class Collector:
                      "needs push access to the repository.", ev)
             return
         people = [c for c in resp.body if c.get("type") != "Bot"]
+        self.collaborator_logins = {c["login"].lower() for c in resp.body}
         admins = sorted(c["login"] for c in people if (c.get("permissions") or {}).get("admin"))
         writers = sorted(c["login"] for c in people if (c.get("permissions") or {}).get("push"))
         outside = []
@@ -444,8 +466,12 @@ class Collector:
                   f"Admins: {', '.join(admins) or 'none'}.")
         if self.is_org:
             detail += f" Outside collaborators: {', '.join(outside) or 'none'}."
+        dupes = possible_duplicates([c["login"] for c in people])
+        if dupes:
+            detail += f" Possibly the same person: {'; '.join(' / '.join(d) for d in dupes)}."
         self.add("G9", INFO, detail, ev, admins=admins, writers=writers, outside_collaborators=outside,
-                 collaborators=[f"{c['login']} ({c.get('role_name', '?')})" for c in people])
+                 collaborators=[f"{c['login']} ({c.get('role_name', '?')})" for c in people],
+                 possible_duplicates=[" / ".join(d) for d in dupes])
 
     # ------------------------------------------------ G6
     def pull_requests(self) -> None:
@@ -480,10 +506,13 @@ class Collector:
             self.add("G6", PASS, f"{scope}: every sampled PR had an independent approval on the final commit.", ev,
                      population=total, sampled=len(sample))
         else:
-            nums = ", ".join(f"#{p['number']} ({p['result']})" for p in failed[:15])
-            more = f" and {len(failed) - 15} more" if len(failed) > 15 else ""
-            self.add("G6", FAIL, f"{scope}: {len(failed)} lacked an independent approval: {nums}{more}.", ev,
-                     population=total, sampled=len(sample), failed=len(failed))
+            def listing(items):
+                return ", ".join(f"#{p['number']} ({p['result']})" for p in items)
+            more = f" and {len(failed) - 15} more (all in pr-sample.csv)" if len(failed) > 15 else ""
+            head = f"{scope}: {len(failed)} lacked an independent approval: "
+            self.add("G6", FAIL, f"{head}{listing(failed[:15])}{more}.", ev,
+                     population=total, sampled=len(sample), failed=len(failed),
+                     full_detail=f"{head}{listing(failed)}.")
 
     # ------------------------------------------------ G7
     def direct_pushes(self) -> None:
@@ -505,6 +534,7 @@ class Collector:
             after = hist["pageInfo"]["endCursor"]
             truncated = i == MAX_PAGES - 1
         ev = ["G7-default-branch-commits.json"]
+        self.commits = commits
         direct = [c for c in commits if not any(
             p.get("merged") and p.get("baseRefName") == self.branch
             for p in c["associatedPullRequests"]["nodes"])]
@@ -515,13 +545,45 @@ class Collector:
         elif not direct:
             self.add("G7", PASS, f"All {len(commits)} commit(s) on '{self.branch}' in the period came from merged PRs.", ev)
         else:
-            listed = "; ".join(f"{c['oid'][:7]} {c['committedDate'][:10]} "
-                               f"{commit_author(c)}: "
-                               f"{c['messageHeadline'][:60]}" for c in direct[:15])
-            more = f" and {len(direct) - 15} more" if len(direct) > 15 else ""
-            self.add("G7", FAIL, f"{len(direct)} of {len(commits)} commit(s) on '{self.branch}' were pushed "
-                     f"directly, not through a PR: {listed}{more}.", ev,
-                     direct=[c["oid"] for c in direct], total=len(commits))
+            def listing(items):
+                return "; ".join(f"{c['oid'][:7]} {c['committedDate'][:10]} {commit_author(c)}: "
+                                 f"{c['messageHeadline'][:60]}" for c in items)
+            more = (f" and {len(direct) - 15} more (all in raw/G7-default-branch-commits.json)"
+                    if len(direct) > 15 else "")
+            head = f"{len(direct)} of {len(commits)} commit(s) on '{self.branch}' were pushed directly, not through a PR: "
+            self.add("G7", FAIL, f"{head}{listing(direct[:15])}{more}.", ev,
+                     direct=[c["oid"] for c in direct], total=len(commits),
+                     full_detail=f"{head}{listing(direct)}.")
+
+    # ------------------------------------------------ G18
+    def commit_authors(self) -> None:
+        ev = ["G7-default-branch-commits.json", "G9-collaborators.json"]
+        if self.commits is None or self.collaborator_logins is None:
+            self.add("G18", NOT_AVAILABLE, "Needs both the commit list (G7) and the collaborator list (G9).", ev)
+            return
+        if not self.commits:
+            self.add("G18", NOT_APPLICABLE, f"No commits on '{self.branch}' in the last {self.period_days} days.", ev)
+            return
+        unknown: dict[str, int] = {}
+        for c in self.commits:
+            login = ((c.get("author") or {}).get("user") or {}).get("login")
+            name = (c.get("author") or {}).get("name") or "?"
+            if login:
+                if login.lower() in self.collaborator_logins or login.endswith("[bot]"):
+                    continue
+                key = f"{login} (not a collaborator)"
+            else:
+                if name.endswith("[bot]"):
+                    continue
+                key = f"{name} (git name, not linked to a GitHub account)"
+            unknown[key] = unknown.get(key, 0) + 1
+        if not unknown:
+            self.add("G18", PASS, f"All {len(self.commits)} commit(s) on '{self.branch}' in the period were "
+                     "authored by current collaborators.", ev)
+            return
+        listed = "; ".join(f"{k}: {n} commit(s)" for k, n in sorted(unknown.items(), key=lambda x: -x[1]))
+        self.add("G18", WARN, f"{sum(unknown.values())} of {len(self.commits)} commit(s) on '{self.branch}' were "
+                 f"authored by people who aren't current collaborators: {listed}.", ev, unknown=sorted(unknown))
 
     # ------------------------------------------------ G8
     def org_2fa(self) -> None:
@@ -715,7 +777,25 @@ def review_pr(pr: dict) -> dict:
 
 
 def commit_author(c: dict) -> str:
-    return ((c.get("author") or {}).get("user") or {}).get("login") or "?"
+    author = c.get("author") or {}
+    return (author.get("user") or {}).get("login") or author.get("name") or "?"
+
+
+def possible_duplicates(logins: list[str]) -> list[tuple[str, str]]:
+    """Pairs of logins that look like one person's two accounts (amitambr / Amitambar98):
+    same letters once case, digits and punctuation are dropped, or a long shared start."""
+    def norm(login: str) -> str:
+        return re.sub(r"[^a-z]", "", login.lower())
+    pairs = []
+    for i, a in enumerate(logins):
+        for b in logins[i + 1:]:
+            x, y = norm(a), norm(b)
+            if not x or not y:
+                continue
+            common = len(next((x[:k] for k in range(min(len(x), len(y)), 0, -1) if x[:k] == y[:k]), ""))
+            if x == y or (common >= 6 and common >= 0.75 * min(len(x), len(y))):
+                pairs.append(tuple(sorted((a, b), key=str.lower)))
+    return pairs
 
 
 def actor_label(a: dict) -> str:
@@ -731,8 +811,39 @@ def actor_label(a: dict) -> str:
 
 def findings_from(repo: str, checks: list[dict], solo: bool) -> list[dict]:
     """Failed checks as confirmed findings (issue_type control-failure), ready
-    for export_findings. The ID depends only on repo + check, so the same
-    failing control keeps its ID (and ticket) month after month."""
+    for export_findings, then access-review items (issue_type access-review).
+    The ID depends only on repo + check, so the same failing control keeps its
+    ID (and ticket) month after month."""
+    return control_failures(repo, checks, solo) + review_items(repo, checks)
+
+
+def review_items(repo: str, checks: list[dict]) -> list[dict]:
+    by_id = {c["id"]: c for c in checks}
+    items = []   # (key or check id, title, soc2, iso, fix, evidence)
+    g18 = by_id.get("G18")
+    if g18 and g18["status"] == WARN:
+        d = CHECKS["G18"]
+        items.append(("G18", f"G18: {d.title}", d.soc2, d.iso27001, d.fix, g18["detail"]))
+    g9 = by_id.get("G9") or {}
+    if dupes := (g9.get("data") or {}).get("possible_duplicates"):
+        t, soc2, iso, fix = REVIEW_ITEMS["G9-duplicates"]
+        items.append(("G9-duplicates", t, soc2, iso, fix, "Logins that look like one person: " + "; ".join(dupes) + "."))
+    g8 = by_id.get("G8") or {}
+    writers = (g9.get("data") or {}).get("writers")
+    if g8.get("status") == NOT_APPLICABLE and writers:
+        t, soc2, iso, fix = REVIEW_ITEMS["G8-2fa"]
+        items.append(("G8-2fa", t, soc2, iso, fix,
+                      f"Personal-account repository; people with write access: {', '.join(writers)}."))
+    return [{
+        "id": scanners.fingerprint("access-review", f"github:{repo}", key, key),
+        "title": title, "severity": "low", "issue_type": "access-review", "file": f"github:{repo}", "line": None,
+        "source": f"github evidence {key.split('-')[0]}", "evidence": evidence,
+        "why": f"Auditors ask for a documented access review for SOC 2 {', '.join(soc2)} / ISO 27001 {', '.join(iso)}.",
+        "fix": fix, "soc2": list(soc2), "iso27001": list(iso),
+    } for key, title, soc2, iso, fix, evidence in items]
+
+
+def control_failures(repo: str, checks: list[dict], solo: bool) -> list[dict]:
     out = []
     for c in checks:
         if c["status"] not in FINDING_STATUSES:
@@ -755,7 +866,7 @@ def findings_from(repo: str, checks: list[dict], solo: bool) -> list[dict]:
             "file": f"github:{repo}",
             "line": None,
             "source": f"github evidence {c['id']}",
-            "evidence": c["detail"],
+            "evidence": (c.get("data") or {}).get("full_detail") or c["detail"],   # tickets get the whole list
             "why": why,
             "fix": fix,
             "soc2": list(d.soc2),

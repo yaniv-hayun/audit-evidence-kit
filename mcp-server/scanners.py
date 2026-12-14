@@ -18,6 +18,7 @@ No MCP code lives here, so you can test it with plain Python.
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -137,10 +138,26 @@ def add_ids(findings: list[dict]) -> list[dict]:
     return findings
 
 
+def home_hint(path: str) -> str:
+    """' Did you mean ~/Dev/x?' when '/Dev/x' was typed for a folder in the home
+    folder: its top-level folder doesn't exist at / but does in home. Else ''."""
+    p = Path(path).expanduser()
+    if not p.is_absolute() or len(p.parts) < 2 or p.exists():
+        return ""
+    try:   # exact name: on macOS '/Dev' would match the system folder '/dev'
+        if p.parts[1] in os.listdir(p.anchor):
+            return ""
+    except OSError:
+        return ""
+    if not (Path.home() / p.parts[1]).is_dir():
+        return ""
+    return f" Did you mean {Path.home().joinpath(*p.parts[1:])}?"
+
+
 def resolve_root(path: str) -> Path:
     root = Path(path).expanduser().resolve()
     if not root.is_dir():
-        raise ValueError(f"Not a folder: {root}")
+        raise ValueError(f"Not a folder: {root}.{home_hint(path)}")
     return root
 
 

@@ -25,7 +25,10 @@ git remote on GitHub, not logged in, no access) and skip this part.
 Auditors often ask for a dated screenshot of each settings page; the API JSON
 stays the main proof. Both methods below produce the same evidence: PNGs in
 `screenshots/` with a date strip, SHA-256 hashes in `manifest.json`, links in
-`summary.md`, and the method recorded on each image.
+`summary.md`, and the method recorded on each image. Only 5 of the sampled
+PRs are captured by default, spread over the period: `pr-sample.csv` already
+proves every one. If the user or their auditor wants more, pass
+`pr_screenshots` (e.g. 25 for all of a 25-PR sample) or `pr_numbers`.
 
 Ask the user with AskUserQuestion: **How should I take dated screenshots of
 the GitHub settings pages?**
@@ -53,30 +56,49 @@ Claude in Chrome extension, and offer the other two.
 
 ### My Chrome, with Claude in Chrome
 1. Call `plan_github_screenshots` with the results folder. It returns the
-   pages (`name`, `check`, `urls`).
+   pages in order (`name`, `check`, `urls`, sometimes `scroll_to` or
+   `may_ask_confirm_access`), plus `ready_check_js` and `min_width`.
 2. Start the browser session as Claude in Chrome requires (tab context; if
    several browsers are connected, ask the user which one). Work in a new tab.
-3. Open the first page. If GitHub shows a sign-in page, or "Confirm access"
-   (passkey, 2FA or password), **stop and ask the user to complete it
-   themselves**, then continue. Never type a password or code, and never
-   click the passkey or approve button for them.
-4. Read the signed-in GitHub login from the page header or the
-   `user-login` meta tag; that is `github_user`.
+3. **Sign-in and Confirm access, without stopping the run.** Open the first
+   page (it's the one that usually asks for "Confirm access") and run
+   `ready_check_js` in it. If it returns `waiting`:
+   - Tell the user in one line, and don't end your turn: *"GitHub is asking
+     you to confirm access (passkey/2FA) in the Chrome tab I opened. Please
+     complete it there; I'll continue automatically."*
+   - Poll: one `browser_batch` of `computer wait` 5 s + `ready_check_js`,
+     repeated until it returns `ready <login>`. Then reload the page and
+     continue. Never type a password or code, and never click the passkey or
+     approve button for them.
+   - If it is still `waiting` after 5 minutes, stop and ask the user
+     whether to keep waiting or skip the pages that need it.
+   The same applies if a sign-in or Confirm access page appears later: run
+   `ready_check_js` after each navigation.
+4. `github_user` is the `<login>` from `ready <login>`.
 5. For each page: navigate, wait for it to finish loading, and take a
-   screenshot with `save_to_disk: true` at full scale. Note the UTC time. If a
-   page has several `urls` (CODEOWNERS), try them in order and keep the
-   first that isn't a 404; if all are 404, list the page as skipped
-   ("file not found"). If a page needs admin access or returns 404, list it
-   as skipped with the reason. Only open and screenshot pages: never click a
-   setting, button or toggle.
+   screenshot with `save_to_disk: true` and **no `scale`** (a scaled
+   screenshot is saved scaled, and `add_github_screenshots` refuses anything
+   under `min_width` px). Note the UTC time. If the page has `scroll_to`,
+   scroll the first of those headings found into view first (a read-only
+   `scrollIntoView` with the JavaScript tool, or a scroll), then take the
+   screenshot; if none of them is on the page, list it as skipped ("section
+   not shown on this plan"). If a page has several `urls` (CODEOWNERS), try
+   them in order and keep the first that isn't a 404; if all are 404, list
+   the page as skipped ("file not found"). If a page needs admin access or
+   returns 404, list it as skipped with the reason. Only open, scroll and
+   screenshot pages: never click a setting, button or toggle.
 6. Call `add_github_screenshots` with `github_user`, one `shots` entry per
    captured page (`name`, the saved `file`, the `url` actually shown,
-   `captured_at`), and the `skipped` list.
+   `captured_at`), and the `skipped` list. If it refuses some images as too
+   small, retake those pages at full size and call it again with all shots.
 7. Close the tabs you opened. In the report, say which pages were captured
    with Claude in Chrome, and list the skipped pages with their reasons.
 
 ## 3. Export failed checks
-Pass the returned `findings` (unchanged, keep each `id`) to `export_findings`
+`findings` holds the failed checks (`control-failure`) and the access-review
+items (`access-review`: unknown commit authors, possible duplicate accounts,
+2FA to confirm on personal-account repositories). Pass them all (unchanged,
+keep each `id`) to `export_findings`
 with `kind: "control-failures"`, the same ticketing system and `output_dir`.
 If `findings` is empty, still call it with an empty list: that saves the run
 for the next comparison.
@@ -100,7 +122,7 @@ Since last run: <compare_runs summary>
 
 | # | Check | Result | SOC 2 | ISO 27001 | Ticket ID |
 |---|---|---|---|---|---|
-(one row per check, ticket ID for failed checks from export_findings)
+(one row per check, ticket ID for failed checks and G18 from export_findings)
 
 ## Failed controls
 For each failed check: what was found (detail), why it matters, the fix.
@@ -110,9 +132,11 @@ The table from summary.md. Ask the user for a one-line reason per bypass, or
 leave the Reason column for them to fill in. Say that a written monthly
 review of bypasses is itself evidence.
 
-## Access review (G9)
+## Access review (G9, G18)
 Admins, people with write access, outside collaborators. Ask the user to
-confirm each person still needs their access.
+confirm each person still needs their access. Then list each access-review
+item from `findings` with its ticket ID: commit authors who aren't
+collaborators (G18), possible duplicate accounts, and 2FA to confirm.
 
 ## Limitations
 The `limits` list, plus every `notes` line.

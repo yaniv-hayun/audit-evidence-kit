@@ -211,6 +211,14 @@ changes a setting).
 | G14 | Actions token is read-only | `default_workflow_permissions = read` | CC6.1, CC8.1 | A.8.9 |
 | G16 | Rule bypasses explained | Every bypass in the last month listed, with a reason to fill in | CC8.1 | A.8.32 |
 | G17 | Bypass list is minimal | Only admins can bypass | CC8.1, CC6.3 | A.8.32, A.8.2 |
+| G18 | Commit authors are known | Every commit author in the period is a current collaborator (else: to review) | CC6.2, CC6.3 | A.5.16, A.5.18 |
+
+**Access review items.** Besides failed checks, the export lists questions a
+person must answer, so they get tracked too (issue type `access-review`):
+commit authors who aren't collaborators (G18), logins that look like one
+person's two accounts (G9), and, for personal-account repositories, confirming
+2FA for everyone with write access (G8). Tickets list every PR and commit
+involved; `summary.md` shows the first 15 and points to the full list.
 
 **One-person team?** GitHub doesn't let you approve your own pull request, so
 G6 and G7 can't pass with one maintainer. The tool detects this and says so
@@ -220,7 +228,8 @@ small teams.
 **Dated screenshots (optional).** Auditors often ask for a screenshot of each
 settings page. The skill asks how you want them taken, and both ways capture
 the real pages: rulesets, CODEOWNERS, collaborators, code security, Actions,
-org 2FA and each sampled PR. A date strip (UTC time, URL, GitHub user, method)
+org 2FA and 5 of the sampled PRs, spread over the period (`pr-sample.csv`
+already proves every sampled PR; ask for more if your auditor wants them). A date strip (UTC time, URL, GitHub user, method)
 is added *below* each page, never over it, and every PNG's hash goes into the
 manifest.
 

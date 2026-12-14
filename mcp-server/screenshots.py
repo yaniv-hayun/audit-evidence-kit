@@ -30,6 +30,20 @@ CHROMIUM_REVISION = "1255"   # the browser build that PLAYWRIGHT_VERSION needs: 
 INSTALL_BROWSER = f"uvx --from playwright=={PLAYWRIGHT_VERSION} playwright install chromium"
 CAPTURE_SCRIPT = Path(__file__).resolve().parent / "capture_github.py"
 SECTION = "## Screenshots (G15)"
+# Narrower than this, GitHub's settings text is unreadable: an auditor can't use it.
+# (Claude in Chrome saves a scaled-down copy when `scale` is passed with save_to_disk.)
+MIN_WIDTH = 1000
+
+# Run in a page by Claude in Chrome to tell whether GitHub is waiting for the person
+# (sign-in or 'Confirm access'): returns "waiting", or "ready <login>". Same test as
+# capture_github.needs_person, plus the page title, since Confirm access keeps the page URL.
+READY_CHECK_JS = (
+    "(() => { const user = document.querySelector('meta[name=\"user-login\"]')?.content || ''; "
+    "const blocked = !!document.querySelector(\"form[action*='/sessions/sudo'], "
+    "form[action*='/sessions/verified-device']\") || /^\\/(login|sessions\\/)/.test(location.pathname) || "
+    "document.title.startsWith('Confirm access') || document.title.startsWith('Sign in'); "
+    "return blocked || !user ? 'waiting' : 'ready ' + user; })()"
+)
 
 
 class ScreenshotError(RuntimeError):
@@ -90,10 +104,28 @@ def sampled_prs(folder: Path) -> list[int]:
         return []
 
 
-def build_pages(folder: Path, manifest: dict, pr_numbers: list[int] | None = None) -> list[dict]:
+PR_SCREENSHOTS = 5   # pr-sample.csv and the API JSON prove every sampled PR; a few images are enough to show it
+
+
+def spread(items: list, k: int) -> list:
+    """k items spread evenly over the list (first and last included), in order."""
+    if k <= 0:
+        return []
+    if k >= len(items):
+        return list(items)
+    if k == 1:
+        return [items[len(items) // 2]]
+    return [items[round(i * (len(items) - 1) / (k - 1))] for i in range(k)]
+
+
+def build_pages(folder: Path, manifest: dict, pr_numbers: list[int] | None = None,
+                pr_screenshots: int = PR_SCREENSHOTS) -> list[dict]:
     repo, branch = manifest["repository"], manifest.get("default_branch", "main")
     site = f"https://github.com/{repo}"
-    pages = []
+    # First: GitHub asks for 'Confirm access' (sudo) on this page, so the person
+    # deals with it once at the start, not in the middle of the run.
+    pages = [{"check": "G9", "name": "G9-collaborators", "urls": [f"{site}/settings/access"],
+              "may_ask_confirm_access": True}]
 
     # G1-G4, G17: each ruleset's own page (link from the API), else classic protection
     for raw_file in sorted((folder / "raw").glob("G17-ruleset-*.json")):
@@ -102,22 +134,28 @@ def build_pages(folder: Path, manifest: dict, pr_numbers: list[int] | None = Non
         rid = raw_file.stem.removeprefix("G17-ruleset-")
         pages.append({"check": "G1", "name": f"G1-ruleset-{rid}", "urls": [href or f"{site}/rules/{rid}"]})
     classic = read_raw(folder, "G1-classic-protection") or {}
-    if classic.get("status") == 200 or not pages:
+    if classic.get("status") == 200 or not any(p["check"] == "G1" for p in pages):
         pages.append({"check": "G1", "name": "G1-branch-protection", "urls": [f"{site}/settings/branches"]})
 
     pages += [
         {"check": "G5", "name": "G5-codeowners", "urls": [f"{site}/blob/{branch}/{p}" for p in
                                                           (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")]},
-        {"check": "G9", "name": "G9-collaborators", "urls": [f"{site}/settings/access"]},
         {"check": "G11", "name": "G11-G12-code-security", "urls": [f"{site}/settings/security_analysis"]},
+        # The proof for these sits below the fold of the page above. A full-page capture
+        # (separate browser) already shows it; Claude in Chrome scrolls to the first
+        # heading found and takes a second screenshot.
+        {"check": "G12", "name": "G12-secret-scanning", "urls": [f"{site}/settings/security_analysis"],
+         "scroll_to": ["Secret Protection", "Push protection", "Secret scanning"]},
         {"check": "G14", "name": "G14-actions-permissions", "urls": [f"{site}/settings/actions"]},
+        {"check": "G14", "name": "G14-workflow-permissions", "urls": [f"{site}/settings/actions"],
+         "scroll_to": ["Workflow permissions"]},
     ]
     repo_info = (read_raw(folder, "repository") or {}).get("body") or {}
     if (repo_info.get("owner") or {}).get("type") == "Organization":
         org = repo.split("/")[0]
         pages.append({"check": "G8", "name": "G8-org-authentication-security",
                       "urls": [f"https://github.com/organizations/{org}/settings/security"]})
-    for n in (pr_numbers if pr_numbers is not None else sampled_prs(folder)):
+    for n in (pr_numbers if pr_numbers is not None else spread(sampled_prs(folder), pr_screenshots)):
         pages.append({"check": "G6", "name": f"G6-pr-{int(n)}", "urls": [f"{site}/pull/{int(n)}"]})
     return pages
 
@@ -180,9 +218,10 @@ def run_capture(spec: dict, timeout: int) -> dict:
 
 
 def capture(results_dir: str, pr_numbers: list[int] | None = None, login_timeout: int = 300,
-            runner=run_capture) -> dict:
+            runner=run_capture, pr_screenshots: int = PR_SCREENSHOTS) -> dict:
     folder, manifest = latest_evidence(results_dir)
-    pages = build_pages(folder, manifest, pr_numbers)
+    # Full-page captures already include the scrolled-to sections: no duplicate images.
+    pages = [p for p in build_pages(folder, manifest, pr_numbers, pr_screenshots) if not p.get("scroll_to")]
     shots = folder / "screenshots"
     profile = profile_dir()
     spec = {"out_dir": str(shots), "profile_dir": str(profile), "login_timeout": login_timeout, "pages": pages}
@@ -223,12 +262,14 @@ def record(folder: Path, manifest: dict, data: dict, method: str) -> dict:
 
 # ---------------------------------------------------------------- Claude in Chrome
 
-def plan(results_dir: str, pr_numbers: list[int] | None = None) -> dict:
+def plan(results_dir: str, pr_numbers: list[int] | None = None, pr_screenshots: int = PR_SCREENSHOTS) -> dict:
     """The pages to capture when Claude takes the screenshots in the user's own
     Chrome (Claude in Chrome), plus where the evidence folder is."""
     folder, manifest = latest_evidence(results_dir)
     return {"evidence_folder": str(folder), "repository": manifest["repository"],
-            "pages": build_pages(folder, manifest, pr_numbers)}
+            "pages": build_pages(folder, manifest, pr_numbers, pr_screenshots),
+            "ready_check_js": READY_CHECK_JS,
+            "min_width": MIN_WIDTH}
 
 
 def add_external(results_dir: str, github_user: str, shots: list[dict], skipped: list[dict] | None = None) -> dict:
@@ -240,6 +281,7 @@ def add_external(results_dir: str, github_user: str, shots: list[dict], skipped:
     pages = {p["name"]: p for p in build_pages(folder, manifest, pr_numbers=_pr_numbers_in(shots, skipped))}
     if not github_user.strip():
         raise ScreenshotError("github_user is required: the GitHub user shown as signed in on the pages.")
+    _check_sizes(shots)   # before anything is written, so a retake starts clean
     out = folder / "screenshots"
     out.mkdir(exist_ok=True)
     captured = []
@@ -265,6 +307,23 @@ def add_external(results_dir: str, github_user: str, shots: list[dict], skipped:
                  for k in (skipped or [])]
     return record(folder, manifest, {"user": github_user, "captured": captured, "skipped": not_taken},
                   METHODS["chrome"])
+
+
+def _check_sizes(shots: list[dict]) -> None:
+    """Refuse the whole batch if any screenshot is too small to read, naming every one."""
+    small = []
+    for s in shots:
+        try:
+            with Image.open(Path(s["file"]).expanduser()) as img:
+                if img.width < MIN_WIDTH:
+                    small.append(f"{s.get('name')} ({img.width}x{img.height})")
+        except (OSError, KeyError):
+            continue   # reported as 'not a readable image' below
+    if small:
+        raise ScreenshotError(
+            f"Too small to read (under {MIN_WIDTH}px wide): {', '.join(small)}. Retake them at full size: "
+            "take the screenshot without `scale` (Claude in Chrome saves the scaled copy), then call this "
+            "again with all the shots. Nothing was saved.")
 
 
 def _pr_numbers_in(shots: list[dict], skipped: list[dict] | None) -> list[int] | None:

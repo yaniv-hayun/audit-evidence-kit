@@ -23,11 +23,25 @@ git remote on GitHub, not logged in, no access) and skip this part.
 
 ## 2b. Screenshots (optional)
 Auditors often ask for a dated screenshot of each settings page; the API JSON
-stays the main proof. Ask the user with AskUserQuestion: **Add dated
-screenshots?** · **No, the API evidence is enough (Recommended for a first
-run)** · **Yes, I'll sign in to GitHub in a browser window**.
+stays the main proof. Both methods below produce the same evidence: PNGs in
+`screenshots/` with a date strip, SHA-256 hashes in `manifest.json`, links in
+`summary.md`, and the method recorded on each image.
 
-If yes:
+Ask the user with AskUserQuestion: **How should I take dated screenshots of
+the GitHub settings pages?**
+- **No screenshots, the API evidence is enough (Recommended for a first run)**
+- **New browser window**: the plugin opens its own browser; you sign in to
+  GitHub once and it captures every page by itself. Needs a one-time
+  ~150 MB browser download.
+- **My Chrome, with Claude in Chrome**: Claude uses your own Chrome, where
+  you're probably already signed in, and captures the pages one by one.
+  Needs the Claude in Chrome extension.
+
+Offer the Chrome option only if the `mcp__claude-in-chrome__*` tools are
+available in this session; otherwise say in one line that it needs the
+Claude in Chrome extension, and offer the other two.
+
+### New browser window
 - If `check_setup` showed `ready.github_screenshots` false, give the user the
   `optional` install command and wait until they've run it.
 - Tell them first: a browser window will open; they sign in to GitHub
@@ -36,6 +50,30 @@ If yes:
 - Call `capture_github_screenshots` with the results folder.
 - In the report, say which pages were captured, list `skipped` pages with
   their reason, and give the `login_session` folder and how to delete it.
+
+### My Chrome, with Claude in Chrome
+1. Call `plan_github_screenshots` with the results folder. It returns the
+   pages (`name`, `check`, `urls`).
+2. Start the browser session as Claude in Chrome requires (tab context; if
+   several browsers are connected, ask the user which one). Work in a new tab.
+3. Open the first page. If GitHub shows a sign-in page, or "Confirm access"
+   (passkey, 2FA or password), **stop and ask the user to complete it
+   themselves**, then continue. Never type a password or code, and never
+   click the passkey or approve button for them.
+4. Read the signed-in GitHub login from the page header or the
+   `user-login` meta tag; that is `github_user`.
+5. For each page: navigate, wait for it to finish loading, and take a
+   screenshot with `save_to_disk: true` at full scale. Note the UTC time. If a
+   page has several `urls` (CODEOWNERS), try them in order and keep the
+   first that isn't a 404; if all are 404, list the page as skipped
+   ("file not found"). If a page needs admin access or returns 404, list it
+   as skipped with the reason. Only open and screenshot pages: never click a
+   setting, button or toggle.
+6. Call `add_github_screenshots` with `github_user`, one `shots` entry per
+   captured page (`name`, the saved `file`, the `url` actually shown,
+   `captured_at`), and the `skipped` list.
+7. Close the tabs you opened. In the report, say which pages were captured
+   with Claude in Chrome, and list the skipped pages with their reasons.
 
 ## 3. Export failed checks
 Pass the returned `findings` (unchanged, keep each `id`) to `export_findings`

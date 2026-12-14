@@ -18,6 +18,7 @@ import json
 import os
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -186,25 +187,95 @@ def capture(results_dir: str, pr_numbers: list[int] | None = None, login_timeout
     profile = profile_dir()
     spec = {"out_dir": str(shots), "profile_dir": str(profile), "login_timeout": login_timeout, "pages": pages}
     data = runner(spec, timeout=login_timeout + 90 * len(pages) + 120)
+    result = record(folder, manifest, data, METHODS["playwright"])
+    result["login_session"] = {"folder": str(profile), "permissions": "0700", "delete_with": f"rm -rf '{profile}'"}
+    return result
 
+
+# Shown in the date strip, summary.md and manifest.json, so the auditor knows how each image was taken.
+METHODS = {
+    "playwright": "Real browser capture by audit-evidence-kit (G15), separate browser.",
+    "chrome": "Real browser capture with Claude in Chrome (G15), in the user's own Chrome.",
+}
+
+
+def record(folder: Path, manifest: dict, data: dict, method: str) -> dict:
+    """Stamp, link and hash the captured screenshots. Shared by both ways of taking them."""
     for c in data["captured"]:
         add_date_strip(Path(c["file"]), [
             f"Captured {c['captured_at'].replace('T', ' ').replace('Z', ' UTC')}  ·  GitHub user: {c['user']}  ·  "
             f"repository: {manifest['repository']}",
             f"URL: {c['url']}",
-            "Real browser capture by audit-evidence-kit (G15). SHA-256 in manifest.json.",
+            f"{method} SHA-256 in manifest.json.",
         ])
+    data = {**data, "method": method}
     update_summary(folder, data)
     update_manifest(folder, manifest, data)
     return {
         "evidence_folder": str(folder),
         "github_user": data["user"],
+        "method": method,
         "captured": [{"check": c["check"], "file": str(Path(c["file"]).relative_to(folder)), "url": c["url"],
                       "captured_at": c["captured_at"]} for c in data["captured"]],
         "skipped": [{"check": s["check"], "page": s["name"], "reason": s["reason"]} for s in data["skipped"]],
-        "login_session": {"folder": str(profile), "permissions": "0700",
-                          "delete_with": f"rm -rf '{profile}'"},
     }
+
+
+# ---------------------------------------------------------------- Claude in Chrome
+
+def plan(results_dir: str, pr_numbers: list[int] | None = None) -> dict:
+    """The pages to capture when Claude takes the screenshots in the user's own
+    Chrome (Claude in Chrome), plus where the evidence folder is."""
+    folder, manifest = latest_evidence(results_dir)
+    return {"evidence_folder": str(folder), "repository": manifest["repository"],
+            "pages": build_pages(folder, manifest, pr_numbers)}
+
+
+def add_external(results_dir: str, github_user: str, shots: list[dict], skipped: list[dict] | None = None) -> dict:
+    """Bring screenshots taken in the user's own Chrome into the evidence
+    folder: each must be a page from plan() and a real image file. They are
+    copied (as PNG) into screenshots/, then stamped, linked and hashed like
+    the separate-browser captures."""
+    folder, manifest = latest_evidence(results_dir)
+    pages = {p["name"]: p for p in build_pages(folder, manifest, pr_numbers=_pr_numbers_in(shots, skipped))}
+    if not github_user.strip():
+        raise ScreenshotError("github_user is required: the GitHub user shown as signed in on the pages.")
+    out = folder / "screenshots"
+    out.mkdir(exist_ok=True)
+    captured = []
+    for s in shots:
+        page = pages.get(s.get("name", ""))
+        if not page:
+            raise ScreenshotError(f"Unknown page '{s.get('name')}': use the names from plan_github_screenshots.")
+        url = s.get("url") or page["urls"][0]
+        if not url.startswith("https://github.com/"):
+            raise ScreenshotError(f"{page['name']}: the URL must be a github.com page, got {url}")
+        src = Path(s["file"]).expanduser()
+        try:
+            with Image.open(src) as img:
+                img.load()
+                dest = out / f"{page['name']}.png"
+                img.convert("RGB").save(dest, "PNG")
+        except (OSError, KeyError) as exc:
+            raise ScreenshotError(f"{page['name']}: {src} is not a readable image ({exc})") from exc
+        captured.append({"name": page["name"], "check": page["check"], "url": url, "file": str(dest),
+                         "captured_at": s.get("captured_at") or utc_now(), "user": github_user})
+    not_taken = [{"name": k["name"], "check": pages.get(k["name"], {}).get("check", "?"),
+                  "urls": pages.get(k["name"], {}).get("urls", ["—"]), "reason": k.get("reason", "not captured")}
+                 for k in (skipped or [])]
+    return record(folder, manifest, {"user": github_user, "captured": captured, "skipped": not_taken},
+                  METHODS["chrome"])
+
+
+def _pr_numbers_in(shots: list[dict], skipped: list[dict] | None) -> list[int] | None:
+    """PR pages named G6-pr-<n> are allowed even if the caller chose other PRs than the sample."""
+    nums = [int(n["name"].removeprefix("G6-pr-")) for n in [*shots, *(skipped or [])]
+            if str(n.get("name", "")).startswith("G6-pr-") and n["name"].removeprefix("G6-pr-").isdigit()]
+    return nums or None
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def update_summary(folder: Path, data: dict) -> None:
@@ -212,6 +283,7 @@ def update_summary(folder: Path, data: dict) -> None:
     text = path.read_text().split(f"\n{SECTION}")[0].rstrip("\n")
     lines = ["", "", SECTION, "",
              f"Real pages, captured in a browser signed in as `{data['user']}`; the date strip is below each page.",
+             f"Method: {data.get('method', METHODS['playwright'])}",
              "", "| Check | Screenshot | Page | Captured (UTC) |", "|---|---|---|---|"]
     for c in data["captured"]:
         rel = f"screenshots/{Path(c['file']).name}"
@@ -230,6 +302,7 @@ def update_manifest(folder: Path, manifest: dict, data: dict) -> None:
         "pages": [{"check": c["check"], "file": f"screenshots/{Path(c['file']).name}", "url": c["url"],
                    "captured_at": c["captured_at"]} for c in data["captured"]],
         "not_captured": [{"check": s["check"], "urls": s["urls"], "reason": s["reason"]} for s in data["skipped"]],
+        "method": data.get("method", METHODS["playwright"]),
         "note": "Real browser captures; the date strip is added below the page, never over it.",
     }
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2))

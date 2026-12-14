@@ -196,3 +196,71 @@ def test_pinned_playwright_matches_the_pinned_browser_revision():
                           f"playwright=={screenshots.PLAYWRIGHT_VERSION}", "python", "-c", code],
                          capture_output=True, text=True, timeout=300)
     assert out.stdout.strip() == screenshots.CHROMIUM_REVISION
+
+
+# ---------------------------------------------------------------- Claude in Chrome
+
+def chrome_shot(tmp_path, name, fmt="JPEG"):
+    """A screenshot as Claude in Chrome saves it (JPEG by default), outside the results folder."""
+    file = tmp_path / "chrome-tmp" / f"{name}.{fmt.lower()}"
+    file.parent.mkdir(exist_ok=True)
+    Image.new("RGB", (1512, 790), (255, 255, 255)).save(file, fmt)
+    return {"name": name, "file": str(file), "captured_at": "2026-12-13T20:36:01Z"}
+
+
+def test_plan_lists_the_same_pages_as_the_separate_browser(evidence):
+    out, folder = evidence
+    manifest = json.loads((folder / "manifest.json").read_text())
+    result = screenshots.plan(str(out))
+    assert result["evidence_folder"] == str(folder) and result["repository"] == REPO
+    assert result["pages"] == screenshots.build_pages(folder, manifest)
+
+
+def test_chrome_shots_are_stamped_hashed_and_linked_like_the_others(evidence, tmp_path):
+    out, folder = evidence
+    shots = [chrome_shot(tmp_path, "G9-collaborators"), chrome_shot(tmp_path, "G6-pr-11", "PNG")]
+    result = screenshots.add_external(str(out), "alice", shots,
+                                      [{"name": "G5-codeowners", "reason": "file not found"}])
+    assert result["method"] == screenshots.METHODS["chrome"]
+    assert [c["file"] for c in result["captured"]] == ["screenshots/G9-collaborators.png",
+                                                       "screenshots/G6-pr-11.png"]
+    manifest = json.loads((folder / "manifest.json").read_text())
+    files = {f["path"]: f["sha256"] for f in manifest["files"]}
+    for c in result["captured"]:
+        png = folder / c["file"]
+        assert Image.open(png).format == "PNG" and Image.open(png).height > 790   # converted, strip added
+        assert files[c["file"]] == hashlib.sha256(png.read_bytes()).hexdigest()
+    assert manifest["screenshots"]["method"] == screenshots.METHODS["chrome"]
+    assert manifest["screenshots"]["not_captured"][0]["reason"] == "file not found"
+    summary = (folder / "summary.md").read_text()
+    assert "Claude in Chrome" in summary and "screenshots/G9-collaborators.png" in summary
+    assert "not captured: file not found" in summary
+
+
+def test_chrome_rejects_unknown_pages_non_github_urls_and_non_images(evidence, tmp_path):
+    out, _ = evidence
+    with pytest.raises(screenshots.ScreenshotError, match="Unknown page"):
+        screenshots.add_external(str(out), "alice", [chrome_shot(tmp_path, "G99-nope")])
+    shot = {**chrome_shot(tmp_path, "G9-collaborators"), "url": "https://evil.example/settings/access"}
+    with pytest.raises(screenshots.ScreenshotError, match="github.com"):
+        screenshots.add_external(str(out), "alice", [shot])
+    text = tmp_path / "not-an-image.jpg"
+    text.write_text("hello")
+    with pytest.raises(screenshots.ScreenshotError, match="not a readable image"):
+        screenshots.add_external(str(out), "alice", [{"name": "G9-collaborators", "file": str(text)}])
+    with pytest.raises(screenshots.ScreenshotError, match="github_user"):
+        screenshots.add_external(str(out), " ", [chrome_shot(tmp_path, "G9-collaborators")])
+
+
+def test_chrome_accepts_prs_outside_the_sample(evidence, tmp_path):
+    out, folder = evidence
+    result = screenshots.add_external(str(out), "alice", [chrome_shot(tmp_path, "G6-pr-136")])
+    assert result["captured"][0]["url"] == f"https://github.com/{REPO}/pull/136"
+    assert (folder / "screenshots" / "G6-pr-136.png").exists()
+
+
+def test_both_methods_record_which_one_was_used(evidence):
+    out, folder = evidence
+    screenshots.capture(str(out), runner=fake_runner())
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert manifest["screenshots"]["method"] == screenshots.METHODS["playwright"]

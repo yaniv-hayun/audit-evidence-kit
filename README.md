@@ -218,15 +218,18 @@ plainly, and recommends the compensating controls auditors accept for very
 small teams.
 
 **Dated screenshots (optional).** Auditors often ask for a screenshot of each
-settings page. The tool opens a visible browser, **you sign in to GitHub
-yourself** (it never sees your password), and it captures the real pages:
-rulesets, CODEOWNERS, collaborators, code security, Actions, org 2FA and each
-sampled PR. A date strip (UTC time, URL, GitHub user) is added *below* each
-page, never over it, and every PNG's hash goes into the manifest. Needs a
-one-time browser download (~150 MB):
-`uvx --from playwright==1.65.2 playwright install chromium`.
-The login is kept in `~/.audit-evidence-kit/github-browser-profile` (owner-only),
-never in the results; delete that folder to sign out.
+settings page. The skill asks how you want them taken, and both ways capture
+the real pages: rulesets, CODEOWNERS, collaborators, code security, Actions,
+org 2FA and each sampled PR. A date strip (UTC time, URL, GitHub user, method)
+is added *below* each page, never over it, and every PNG's hash goes into the
+manifest.
+
+| | New browser window | Your Chrome, with Claude in Chrome |
+|---|---|---|
+| Sign-in | **You sign in to GitHub yourself** once in the window it opens (it never sees your password) | Uses your existing Chrome session; you approve any GitHub "Confirm access" prompt yourself |
+| Who captures | The plugin's script, all pages in one run | Claude, page by page |
+| Needs | One-time browser download (~150 MB): `uvx --from playwright==1.65.2 playwright install chromium` | The Claude in Chrome extension |
+| Login stored | `~/.audit-evidence-kit/github-browser-profile` (owner-only), never in the results; delete it to sign out | Nothing new: your normal Chrome profile |
 
 GitHub only shows *current* settings, so evidence starts with your first run.
 Run it monthly: `evidence/github/history.csv` grows into the month-by-month
@@ -258,7 +261,7 @@ mcp-server/
   branding.py          logo and color detection from a website (SSRF-safe)
   documents.py         branded Word (.docx) rendering
   github_evidence.py   read-only GitHub evidence collector (also a command-line tool)
-  screenshots.py       optional dated screenshots: page list, date strip, manifest
+  screenshots.py       optional dated screenshots (new browser or Claude in Chrome): page list, date strip, manifest
   capture_github.py    the browser part (Playwright, run in its own process)
   setup_check.py       which tools are installed, gh login and scopes
   run_history.py       run snapshots and "since last run" comparison
@@ -317,7 +320,7 @@ before running it:
 | Nothing | gitleaks | Runs fully offline |
 | Nothing (download only) | Your company website, only if you give its URL for branding | Fetches the homepage and logo images from your own machine; only images and colors are kept |
 | GitHub API requests (read-only), only if you choose GitHub evidence | **GitHub**, with your own `gh` login | Reads your repository's settings, PRs, commits and alert counts. Nothing is sent anywhere else. Secret-scanning alerts are never downloaded (the API returns the secrets in plain text) |
-| Nothing new (browser pages only), only if you choose screenshots | **GitHub**, in a browser you sign in to yourself | Opens your repository's settings and PR pages to capture them. Playwright and its browser are downloaded once from PyPI and Playwright's CDN |
+| Nothing new (browser pages only), only if you choose screenshots | **GitHub**, in a browser you sign in to yourself, or your own Chrome via Claude in Chrome | Opens your repository's settings and PR pages to capture them. With the new-browser option, Playwright and its browser are downloaded once from PyPI and Playwright's CDN. With Claude in Chrome, the screenshots pass through Claude like any page Claude views in the extension |
 | **Reports and CSVs** | **Your disk only** (`audit-results/` by default) | Never uploaded. Ticket files are imported into Jira, Linear, Asana or monday only if *you* import them |
 
 If your private package names are sensitive (they can reveal internal

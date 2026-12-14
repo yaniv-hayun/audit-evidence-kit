@@ -389,6 +389,54 @@ def capture_github_screenshots(
         raise ToolError(str(exc)) from exc
 
 
+@mcp.tool()
+def plan_github_screenshots(results_dir: str, pr_numbers: list[int] | None = None) -> dict:
+    """For screenshots taken in the user's OWN Chrome with Claude in Chrome
+    (instead of capture_github_screenshots' separate browser): returns the
+    GitHub pages to capture, each with a `name`, `check` and candidate `urls`
+    (try them in order; CODEOWNERS has several). Run collect_github_evidence
+    first. Then, for each page: open it, take a screenshot saved to disk, and
+    pass the files to add_github_screenshots. Never type a password or
+    approve a sign-in / 'Confirm access' prompt: ask the user to do it.
+    pr_numbers defaults to the PRs sampled for G6. results_dir must be absolute."""
+    try:
+        return screenshots.plan(require_absolute(results_dir), pr_numbers)
+    except screenshots.ScreenshotError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+class ChromeShot(TypedDict):
+    name: str                    # page name from plan_github_screenshots
+    file: str                    # absolute path of the saved screenshot (PNG or JPEG)
+    url: NotRequired[str]        # the github.com URL actually captured (default: the page's first URL)
+    captured_at: NotRequired[str]  # UTC, e.g. 2026-12-13T20:36:01Z (default: now)
+
+
+class SkippedPage(TypedDict):
+    name: str
+    reason: str
+
+
+@mcp.tool()
+def add_github_screenshots(
+    results_dir: str,
+    github_user: str,
+    shots: list[ChromeShot],
+    skipped: list[SkippedPage] | None = None,
+) -> dict:
+    """Add screenshots taken with Claude in Chrome to the latest GitHub
+    evidence folder, exactly like capture_github_screenshots does: copied as
+    PNG into screenshots/, a date strip added below each page (time, user,
+    URL, method), SHA-256 hashes in manifest.json and links in summary.md.
+    `github_user` is the GitHub login shown as signed in on the pages.
+    List pages you couldn't capture in `skipped` with the reason.
+    results_dir must be absolute."""
+    try:
+        return screenshots.add_external(require_absolute(results_dir), github_user, list(shots), list(skipped or []))
+    except screenshots.ScreenshotError as exc:
+        raise ToolError(str(exc)) from exc
+
+
 # @app.route("/x", methods=["POST"]) and Flask 2 shorthands: @app.post("/x"), @bp.get(...)
 ROUTE_RE = re.compile(r"""@\w+\.(route|get|post|put|patch|delete)\(\s*["']([^"']+)["'](?:.*?methods\s*=\s*[\[(]([^\])]*)[\])])?""")
 

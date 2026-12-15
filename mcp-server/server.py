@@ -16,9 +16,11 @@ Tools:
   - collect_github_evidence: read-only SOC 2 / ISO 27001 evidence from GitHub
   - compare_runs:        new / fixed / still open since the last export
   - capture_github_screenshots: optional dated screenshots of the GitHub pages
+  - build_evidence_index: one index mapping the auditor's requests to the evidence files
 
 Tools are thin wrappers: the real work lives in scanners.py, exporters.py,
-github_evidence.py, screenshots.py, setup_check.py and run_history.py.
+github_evidence.py, screenshots.py, setup_check.py, run_history.py and
+evidence_index.py.
 """
 
 import re
@@ -31,6 +33,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 import branding
 import documents
+import evidence_index
 import exporters
 import github_evidence
 import run_history
@@ -379,6 +382,22 @@ def compare_runs(
     than 30 days)". Use it for the report's "Since last run" section."""
     try:
         return run_history.compare(require_absolute(results_dir), kind)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def build_evidence_index(results_dir: str) -> dict:
+    """Write evidence-index.md and evidence-index.csv in the results folder:
+    the usual SOC 2 Type II evidence requests (25, with ISO 27001 controls),
+    and for each one the files already in the folder that answer it (GitHub
+    evidence and screenshots, PR sample, scan report, policies, templates),
+    what is still open (failed checks, open findings, readiness gaps) and what
+    the company must provide itself. Only reads the evidence; call it last,
+    after everything else in the run has been saved. Returns the file paths,
+    status counts and a one-line summary."""
+    try:
+        return evidence_index.build(require_absolute(results_dir))
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
 

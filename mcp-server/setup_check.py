@@ -21,6 +21,7 @@ TOOLS = [
     ("osv-scanner", ["--version"], "security scan: vulnerable dependencies and licenses"),
     ("trivy", ["--version"], "security scan: Dockerfile / Terraform / Kubernetes"),
     ("gh", ["--version"], "GitHub evidence"),
+    ("aws", ["--version"], "AWS evidence"),
 ]
 SECURITY_SCAN = ("gitleaks", "semgrep", "osv-scanner", "trivy")
 REQUIRED_SCOPES = ("repo", "read:org")
@@ -32,7 +33,9 @@ LINUX_INSTALL = {
     "osv-scanner": "download from https://github.com/google/osv-scanner/releases and put it on your PATH",
     "trivy": "see https://trivy.dev/latest/getting-started/installation/",
     "gh": "see https://github.com/cli/cli/blob/trunk/docs/install_linux.md",
+    "aws": "see https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
 }
+BREW_NAMES = {"aws": "awscli"}
 
 
 def os_name() -> str:
@@ -44,7 +47,7 @@ def os_name() -> str:
 
 def install_command(tool: str, os_: str, has_brew: bool) -> str:
     if os_ == "macos" or has_brew:
-        return f"brew install {tool}"
+        return f"brew install {BREW_NAMES.get(tool, tool)}"
     if os_ == "windows":
         return "use WSL 2 (https://learn.microsoft.com/windows/wsl/install), then follow the Linux steps"
     return LINUX_INSTALL[tool]
@@ -94,6 +97,24 @@ def gh_auth(gh: str | None) -> dict:
     return result
 
 
+def aws_profiles(aws: str | None) -> dict:
+    """Profile names only (no keys, no network call): the AWS evidence step asks
+    the user which one to use. Credentials in environment variables count too."""
+    import os
+    if not aws:
+        return {"profiles": [], "problem": "AWS CLI is not installed"}
+    try:
+        out = subprocess.run([aws, "configure", "list-profiles"], capture_output=True, text=True, timeout=30)
+        profiles = [p.strip() for p in out.stdout.splitlines() if p.strip()]
+    except (OSError, subprocess.TimeoutExpired):
+        profiles = []
+    result = {"profiles": profiles, "env_credentials": bool(os.environ.get("AWS_ACCESS_KEY_ID"))}
+    if not profiles and not result["env_credentials"]:
+        result["problem"] = "no AWS login set up"
+        result["fix"] = "aws configure (or aws configure sso)"
+    return result
+
+
 def screenshots_ready() -> dict:
     import screenshots   # imported here: it pulls in Pillow, which check() otherwise doesn't need
     entry = {"name": "chromium (Playwright)", "installed": screenshots.browser_installed(),
@@ -117,12 +138,15 @@ def check() -> dict:
         tools.append(entry)
     installed = {t["name"] for t in tools if t["installed"]}
     auth = gh_auth(find("gh"))
+    aws = aws_profiles(find("aws"))
     ready_scan = all(t in installed for t in SECURITY_SCAN)
     ready_gh = "gh" in installed and auth.get("logged_in", False) and not auth.get("missing_scopes")
     missing = [t for t in tools if not t["installed"]]
     next_steps = [f"{t['name']}: {t['install']}" for t in missing]
     if "gh" in installed and auth.get("fix"):
         next_steps.append(f"gh login: {auth['fix']}")
+    if "aws" in installed and aws.get("fix"):
+        next_steps.append(f"AWS login: {aws['fix']}")
     shots = screenshots_ready()
     if not shots["installed"]:
         next_steps.append(f"(optional) screenshots browser: {shots['install']}")
@@ -131,10 +155,12 @@ def check() -> dict:
         "homebrew": has_brew,
         "tools": tools,
         "gh_auth": auth,
+        "aws": aws,
         "optional": [shots],
         "ready": {
             "security_scan": ready_scan,
             "github_evidence": ready_gh,
+            "aws_evidence": "aws" in installed and not aws.get("problem"),
             "readiness_and_documents": True,   # pure Python: always available
             "github_screenshots": ready_gh and shots["installed"],
         },

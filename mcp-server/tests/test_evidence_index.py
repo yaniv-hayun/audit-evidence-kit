@@ -52,7 +52,7 @@ def test_empty_folder_lists_every_request_as_not_collected(tmp_path):
     assert out["status_counts"]["Not collected"] == len(evidence_index.REQUESTS)
     assert out["github_runs"] == 0
     md = (tmp_path / "evidence-index.md").read_text()
-    assert "GitHub evidence:** not collected yet" in md
+    assert "GitHub evidence:** not collected yet" in md and "AWS evidence:** not collected yet" in md
 
 
 def test_failed_github_check_is_open_with_its_files_and_screenshot(tmp_path):
@@ -151,3 +151,22 @@ def test_csv_cells_cannot_become_formulas(tmp_path):
 def test_missing_folder_is_an_error(tmp_path):
     with pytest.raises(ValueError, match="Not a folder"):
         evidence_index.build(str(tmp_path / "nope"))
+
+
+def test_aws_evidence_is_mapped(tmp_path):
+    folder = tmp_path / "evidence" / "aws" / "2026-12-15"
+    (folder / "raw").mkdir(parents=True)
+    (folder / "raw" / "A1-account-summary.json").write_text("{}")
+    (folder / "manifest.json").write_text(json.dumps({"account": "123456789012", "collected_at": COLLECTED,
+                                                      "files": [{"path": "raw/A1-account-summary.json"}]}))
+    write_rows(tmp_path / "evidence" / "aws" / "history.csv",
+               ["collected_at", "account", "check", "title", "status", "detail", "evidence_folder"],
+               [[COLLECTED, "123456789012", "A1", "Root account has MFA", "pass", "", "2026-12-15"],
+                [COLLECTED, "123456789012", "A16", "No admin ports open", "fail", "sg-1 open: 22 SSH", "2026-12-15"]])
+    out = evidence_index.build(str(tmp_path))
+    rows = by_id(tmp_path)
+    assert "AWS A1 (Root account has MFA): pass" in rows["R11"]["Evidence"]
+    assert "evidence/aws/2026-12-15/raw/A1-account-summary.json" in rows["R11"]["Evidence"]
+    assert rows["R26"]["Open Items"] == "AWS A16 failed: sg-1 open: 22 SSH"
+    assert out["aws_runs"] == 1
+    assert "AWS evidence:** account 123456789012, 1 run(s) on 2026-12-14" in (tmp_path / "evidence-index.md").read_text()

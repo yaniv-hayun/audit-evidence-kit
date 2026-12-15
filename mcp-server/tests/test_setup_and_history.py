@@ -20,7 +20,7 @@ def finding(fid, title="x"):
 
 def test_check_setup_reports_every_tool():
     result = setup_check.check()
-    assert [t["name"] for t in result["tools"]] == ["uv", "gitleaks", "semgrep", "osv-scanner", "trivy", "gh"]
+    assert [t["name"] for t in result["tools"]] == ["uv", "gitleaks", "semgrep", "osv-scanner", "trivy", "gh", "aws"]
     for t in result["tools"]:
         assert t["installed"] == ("version" in t) and t["installed"] != ("install" in t)
     assert result["ready"]["readiness_and_documents"] is True
@@ -54,6 +54,24 @@ def test_missing_gh_scope_blocks_github_evidence(monkeypatch):
 ])
 def test_install_commands_per_os(os_, brew, expected):
     assert expected in setup_check.install_command("gh", os_, brew)
+
+
+def test_aws_cli_installs_as_awscli():
+    assert setup_check.install_command("aws", "macos", True) == "brew install awscli"
+
+
+def test_aws_without_login_is_not_ready(monkeypatch):
+    monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
+    result = setup_check.aws_profiles("/usr/bin/true")      # prints no profiles
+    assert result["profiles"] == [] and result["fix"].startswith("aws configure")
+
+
+def test_aws_profiles_are_listed(monkeypatch, tmp_path):
+    fake = tmp_path / "aws"
+    fake.write_text("#!/bin/sh\nprintf 'default\\nprod\\n'\n")
+    fake.chmod(0o755)
+    result = setup_check.aws_profiles(str(fake))
+    assert result["profiles"] == ["default", "prod"] and "problem" not in result
 
 
 # ---------------------------------------------------------------- compare_runs

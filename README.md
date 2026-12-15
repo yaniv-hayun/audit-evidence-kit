@@ -8,7 +8,8 @@
 
 A Claude Code plugin that collects **SOC 2 / ISO 27001 evidence from GitHub**
 (branch protection, PR approvals, direct pushes, 2FA, Dependabot, secret
-scanning, rule bypasses), assesses your readiness, writes branded policies,
+scanning, rule bypasses) **and AWS** (root and user MFA, access keys,
+CloudTrail, GuardDuty, public S3, encryption, open ports, backups), assesses your readiness, writes branded policies,
 and audits your code for security vulnerabilities, all mapped to **SOC 2 and
 ISO 27001:2022 controls**.
 
@@ -85,7 +86,7 @@ what is missing and how to install it.)
 /plugin install audit-evidence-kit@audit-evidence-kit
 ```
 Restart Claude Code, then run `/mcp`. You should see
-`plugin:audit-evidence-kit:scanners` connected with 18 tools.
+`plugin:audit-evidence-kit:scanners` connected with 19 tools.
 
 **3. Update** when a new version is released:
 ```
@@ -143,13 +144,16 @@ In the same first message Claude also asks:
 
 | File | What it's for |
 |---|---|
-| `evidence-index.md`, `evidence-index.csv` | **Start here, and hand it to your auditor.** The 25 usual SOC 2 Type II evidence requests (with ISO 27001 controls), the files in this folder that answer each one, what is still open, and what you must provide yourself |
+| `evidence-index.md`, `evidence-index.csv` | **Start here, and hand it to your auditor.** The 26 usual SOC 2 Type II evidence requests (with ISO 27001 controls), the files in this folder that answer each one, what is still open, and what you must provide yourself |
 | `security-audit-report.md` | Security scan evidence report |
 | `security-findings.csv` | Every scan finding, one row each; opens in any spreadsheet app |
 | `github-evidence-report.md` | GitHub evidence: each check, failed controls, bypasses to explain, access review |
 | `evidence/github/<date>/` | Raw GitHub API responses, `summary.md`, `pr-sample.csv`, `manifest.json` (SHA-256 of every file), and `screenshots/` if you chose them |
 | `evidence/github/history.csv` | One row per check per run: over months, the proof that controls held through the Type II period |
-| `control-failures.csv` | Every failed GitHub check, one row each |
+| `aws-evidence-report.md` | AWS evidence: each check, failed controls, IAM access review |
+| `evidence/aws/<date>/` | Raw AWS API responses, `summary.md`, `manifest.json` (SHA-256 of every file) |
+| `evidence/aws/history.csv` | One row per AWS check per run |
+| `control-failures.csv` | Every failed GitHub and AWS check, one row each |
 | `history/` | A snapshot of each export, for the "Since last run" section (new / fixed / still open) |
 | `readiness-report.md` | SOC 2 / ISO 27001 gaps, roles to assign, open decisions, timeline |
 | `readiness-gaps.csv` | Every readiness gap, one row each |
@@ -246,6 +250,39 @@ Run it monthly: `evidence/github/history.csv` grows into the month-by-month
 proof. The skill can also add an optional monthly GitHub Actions workflow
 (read-only token, commits nothing, uploads the evidence as a private artifact).
 
+## AWS evidence
+
+The other half of SOC 2 for most startups is the cloud account. With your own
+AWS CLI login (you pick the profile and regions), **read-only**: only list,
+describe and get calls. The AWS managed policy **SecurityAudit** (or
+**ReadOnlyAccess**) covers everything it reads.
+
+| # | Check | Pass when | SOC 2 | ISO 27001:2022 |
+|---|---|---|---|---|
+| A1 | Root account has MFA | MFA on root | CC6.1 | A.8.5, A.8.2 |
+| A2 | Root account has no access keys | None | CC6.1 | A.8.2, A.5.17 |
+| A3 | Every console user has MFA | All IAM users with a password have MFA | CC6.1 | A.8.5 |
+| A4 | Access keys used and rotated | No active key unused 90+ days or older than 1 year | CC6.1, CC6.2 | A.5.17, A.5.18 |
+| A5 | Strong IAM password policy | Minimum length 14 | CC6.1 | A.5.17 |
+| A6 | IAM users and admins listed | Evidence for the access review | CC6.2, CC6.3 | A.5.15, A.8.2 |
+| A7 | No unused IAM users | No user idle 90+ days (else: to review) | CC6.2 | A.5.18 |
+| A8 | CloudTrail logs every region | A multi-region trail is logging | CC7.2 | A.8.15 |
+| A9 | CloudTrail log file validation | On | CC7.2 | A.8.15 |
+| A10 | GuardDuty is on | Enabled in every region checked | CC7.2 | A.8.16 |
+| A11 | AWS Config records changes | Recording in every region checked | CC7.1 | A.8.9 |
+| A12 | S3 Block Public Access (account) | All four settings on | CC6.1, CC6.6 | A.8.3 |
+| A13 | No public S3 buckets | No bucket public by policy or ACL | CC6.1, CC6.6 | A.8.3 |
+| A14 | EBS encryption by default | On in every region checked | CC6.1 | A.8.24 |
+| A15 | Databases encrypted, private, backed up | Every RDS database encrypted, not public, 7+ days of backups | CC6.1, A1.2 | A.8.24, A.8.13 |
+| A16 | No admin or database ports open | No 0.0.0.0/0 or ::/0 rule on SSH, RDP or database ports | CC6.6 | A.8.20 |
+| A17 | Backup plans exist | An AWS Backup plan (else: to review) | A1.2 | A.8.13 |
+
+Failed checks go into `control-failures.csv` next to the GitHub ones, with
+stable IDs; admins and unused users become access-review items. Like GitHub,
+AWS shows current settings only: run it monthly and `evidence/aws/history.csv`
+becomes the month-by-month proof. IAM roles and IAM Identity Center users
+aren't reviewed yet (check MFA there).
+
 ## Repository layout
 
 ```
@@ -264,6 +301,7 @@ skills/security-audit/
     policy-generation.md      branding steps and which documents to write
     github-evidence.md        GitHub evidence procedure and report template
     github-evidence-workflow.yml  optional monthly evidence workflow
+    aws-evidence.md           AWS evidence procedure and report template
 mcp-server/
   server.py            MCP tools (thin wrappers)
   scanners.py          runs the scanners, normalizes their output
@@ -271,6 +309,7 @@ mcp-server/
   branding.py          logo and color detection from a website (SSRF-safe)
   documents.py         branded Word (.docx) rendering
   github_evidence.py   read-only GitHub evidence collector (also a command-line tool)
+  aws_evidence.py      read-only AWS evidence collector (also a command-line tool)
   screenshots.py       optional dated screenshots (new browser or Claude in Chrome): page list, date strip, manifest
   capture_github.py    the browser part (Playwright, run in its own process)
   setup_check.py       which tools are installed, gh login and scopes

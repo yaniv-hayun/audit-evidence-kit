@@ -46,8 +46,15 @@ selected, map scan findings only to those frameworks. If only the security
 scan was selected, map to both.
 
 Use absolute paths when calling tools. Put **all** outputs in the results
-folder; never write them anywhere else. At the end, give one combined
-summary: what ran, the files created, and the top 3 actions.
+folder; never write them anywhere else.
+
+At the end, after every selected part has saved its files, call
+`build_evidence_index` with the results folder. It writes
+`evidence-index.md` and `evidence-index.csv`: the usual SOC 2 Type II
+evidence requests, the files that answer each one, what is still open and
+what the company must provide itself. It's the file to hand the auditor with
+the evidence folder. Then give one combined summary: what ran, the files
+created (evidence index first), its `summary` line, and the top 3 actions.
 
 ## Part 1: Security scan
 

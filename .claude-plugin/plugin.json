@@ -1,6 +1,6 @@
 {
   "name": "audit-evidence-kit",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Free, local security audit and compliance readiness: runs gitleaks, semgrep, osv-scanner and trivy, has Claude verify every finding, maps it to SOC 2 and ISO 27001:2022, assesses SOC 2 Type II / ISO 27001 readiness, and writes branded Word policies plus Jira, Linear, Asana and monday.com import files.",
   "author": {
     "name": "yaniv-hayun",

@@ -85,7 +85,7 @@ what is missing and how to install it.)
 /plugin install audit-evidence-kit@audit-evidence-kit
 ```
 Restart Claude Code, then run `/mcp`. You should see
-`plugin:audit-evidence-kit:scanners` connected with 15 tools.
+`plugin:audit-evidence-kit:scanners` connected with 18 tools.
 
 **3. Update** when a new version is released:
 ```
@@ -143,6 +143,7 @@ In the same first message Claude also asks:
 
 | File | What it's for |
 |---|---|
+| `evidence-index.md`, `evidence-index.csv` | **Start here, and hand it to your auditor.** The 25 usual SOC 2 Type II evidence requests (with ISO 27001 controls), the files in this folder that answer each one, what is still open, and what you must provide yourself |
 | `security-audit-report.md` | Security scan evidence report |
 | `security-findings.csv` | Every scan finding, one row each; opens in any spreadsheet app |
 | `github-evidence-report.md` | GitHub evidence: each check, failed controls, bypasses to explain, access review |
@@ -274,6 +275,7 @@ mcp-server/
   capture_github.py    the browser part (Playwright, run in its own process)
   setup_check.py       which tools are installed, gh login and scopes
   run_history.py       run snapshots and "since last run" comparison
+  evidence_index.py    evidence index: auditor requests mapped to the evidence files
   tests/               automated tests (pytest)
   test_client.py       exercises the server without Claude
 examples/vulnerable-app/   deliberately vulnerable test target + sample report

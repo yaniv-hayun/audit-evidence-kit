@@ -16,6 +16,7 @@ Tools:
   - collect_github_evidence: read-only SOC 2 / ISO 27001 evidence from GitHub
   - compare_runs:        new / fixed / still open since the last export
   - capture_github_screenshots: optional dated screenshots of the GitHub pages
+  - collect_aws_evidence: read-only SOC 2 / ISO 27001 evidence from AWS
   - build_evidence_index: one index mapping the auditor's requests to the evidence files
 
 Tools are thin wrappers: the real work lives in scanners.py, exporters.py,
@@ -31,6 +32,7 @@ from typing import Literal, NotRequired, TypedDict
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+import aws_evidence
 import branding
 import documents
 import evidence_index
@@ -387,11 +389,39 @@ def compare_runs(
 
 
 @mcp.tool()
+def collect_aws_evidence(
+    results_dir: str,
+    profile: str | None = None,
+    regions: list[str] | None = None,
+) -> dict:
+    """Collect read-only SOC 2 / ISO 27001 evidence from AWS with the user's AWS
+    CLI login. Checks A1-A17: root MFA and keys, MFA for console users,
+    unused or old access keys, password policy, IAM admins (access review),
+    unused users, CloudTrail in every region with log validation, GuardDuty,
+    AWS Config, account-level S3 Block Public Access, public buckets, EBS
+    default encryption, RDS encryption / public access / backups, security
+    groups open to the internet on admin or database ports, AWS Backup plans.
+    Only list/describe/get calls (plus generate-credential-report, which
+    changes no setting). Writes <results_dir>/evidence/aws/<date>/ (raw
+    responses, summary.md, SHA-256 manifest) and appends to history.csv.
+
+    `profile`: an AWS CLI profile name from check_setup's aws.profiles (ask the
+    user which one; None = default). `regions`: regions to check, ["all"] for
+    every enabled region, or None for the profile's region. Returns each
+    check's result and `findings` (control failures plus access-review items,
+    stable IDs) to pass unchanged to export_findings(kind="control-failures")."""
+    try:
+        return aws_evidence.collect(require_absolute(results_dir), profile, regions)
+    except (aws_evidence.AwsError, ValueError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
 def build_evidence_index(results_dir: str) -> dict:
     """Write evidence-index.md and evidence-index.csv in the results folder:
-    the usual SOC 2 Type II evidence requests (25, with ISO 27001 controls),
+    the usual SOC 2 Type II evidence requests (26, with ISO 27001 controls),
     and for each one the files already in the folder that answer it (GitHub
-    evidence and screenshots, PR sample, scan report, policies, templates),
+    and AWS evidence, screenshots, PR sample, scan report, policies, templates),
     what is still open (failed checks, open findings, readiness gaps) and what
     the company must provide itself. Only reads the evidence; call it last,
     after everything else in the run has been saved. Returns the file paths,

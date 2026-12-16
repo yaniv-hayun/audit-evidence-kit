@@ -14,7 +14,7 @@ EXPECTED_TOOLS = {"scan_secrets", "scan_git_history", "scan_code", "scan_depende
                   "run_all_scans", "export_findings", "detect_branding", "save_branding",
                   "generate_document", "list_endpoints", "check_setup", "collect_github_evidence",
                   "compare_runs", "capture_github_screenshots", "plan_github_screenshots",
-                  "add_github_screenshots", "build_evidence_index"}
+                  "add_github_screenshots", "build_evidence_index", "collect_aws_evidence"}
 GAP = {"title": "MFA not enforced", "severity": "high", "issue_type": "readiness-gap", "file": "organization",
        "line": None, "source": "questionnaire E2", "evidence": "E2 = encouraged only", "why": "x", "fix": "y",
        "soc2": ["CC6.1"], "iso27001": ["A.8.5"]}

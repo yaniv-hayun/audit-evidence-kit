@@ -1,14 +1,14 @@
 ---
 name: security-audit
-description: Free, local SOC 2 starter kit, from readiness to evidence. Collects read-only SOC 2 / ISO 27001 evidence from GitHub (branch protection, PR approvals, direct pushes, 2FA, Dependabot, secret scanning, bypasses). Scans code for vulnerabilities, secrets (including git history), vulnerable dependencies, license risks and Docker/Terraform misconfiguration; runs a company questionnaire to find SOC 2 and ISO 27001:2022 gaps; writes evidence reports plus CSV and Jira, Linear, Asana or monday.com import files. Use when the user asks for a security audit, security review, vulnerability scan, SOC 2 or ISO 27001 readiness, gap analysis, compliance check, or audit evidence from GitHub.
-allowed-tools: Read, Grep, Glob, Write, AskUserQuestion, mcp__plugin_audit-evidence-kit_scanners__check_setup, mcp__plugin_audit-evidence-kit_scanners__collect_github_evidence, mcp__plugin_audit-evidence-kit_scanners__compare_runs, mcp__plugin_audit-evidence-kit_scanners__capture_github_screenshots, mcp__plugin_audit-evidence-kit_scanners__plan_github_screenshots, mcp__plugin_audit-evidence-kit_scanners__add_github_screenshots, mcp__plugin_audit-evidence-kit_scanners__run_all_scans, mcp__plugin_audit-evidence-kit_scanners__list_endpoints, mcp__plugin_audit-evidence-kit_scanners__export_findings, mcp__plugin_audit-evidence-kit_scanners__detect_branding, mcp__plugin_audit-evidence-kit_scanners__save_branding, mcp__plugin_audit-evidence-kit_scanners__generate_document
+description: Free, local SOC 2 starter kit, from readiness to evidence. Collects read-only SOC 2 / ISO 27001 evidence from GitHub (branch protection, PR approvals, direct pushes, 2FA, Dependabot, secret scanning, bypasses) and AWS (root and user MFA, access keys, CloudTrail, GuardDuty, public S3, encryption, open ports, backups). Scans code for vulnerabilities, secrets (including git history), vulnerable dependencies, license risks and Docker/Terraform misconfiguration; runs a company questionnaire to find SOC 2 and ISO 27001:2022 gaps; writes evidence reports plus CSV and Jira, Linear, Asana or monday.com import files. Use when the user asks for a security audit, security review, vulnerability scan, SOC 2 or ISO 27001 readiness, gap analysis, compliance check, or audit evidence from GitHub or AWS.
+allowed-tools: Read, Grep, Glob, Write, AskUserQuestion, mcp__plugin_audit-evidence-kit_scanners__check_setup, mcp__plugin_audit-evidence-kit_scanners__collect_github_evidence, mcp__plugin_audit-evidence-kit_scanners__compare_runs, mcp__plugin_audit-evidence-kit_scanners__capture_github_screenshots, mcp__plugin_audit-evidence-kit_scanners__plan_github_screenshots, mcp__plugin_audit-evidence-kit_scanners__add_github_screenshots, mcp__plugin_audit-evidence-kit_scanners__run_all_scans, mcp__plugin_audit-evidence-kit_scanners__list_endpoints, mcp__plugin_audit-evidence-kit_scanners__export_findings, mcp__plugin_audit-evidence-kit_scanners__detect_branding, mcp__plugin_audit-evidence-kit_scanners__save_branding, mcp__plugin_audit-evidence-kit_scanners__generate_document, mcp__plugin_audit-evidence-kit_scanners__build_evidence_index, mcp__plugin_audit-evidence-kit_scanners__collect_aws_evidence
 ---
 
 # Security Audit and Compliance Readiness
 
 You help the user with up to four things: a security scan of their code,
-GitHub evidence collection, a SOC 2 Type II readiness assessment, and an
-ISO 27001 readiness assessment.
+evidence collection from GitHub and AWS, a SOC 2 Type II readiness
+assessment, and an ISO 27001 readiness assessment.
 Your output is evidence a compliance auditor could rely on.
 
 ## Start: ask what to run
@@ -16,27 +16,34 @@ Before doing anything else, ask the user with the multiple-choice question
 tool (AskUserQuestion), never as a typed list or table. Skip anything they
 already answered. Two calls:
 - **Call 1:** question 1 only (it decides what else to ask).
+- **Call 1b** (only if "GitHub and AWS evidence" was chosen): **Evidence from
+  where?** multi-select: **GitHub** (the repository's settings, PRs and
+  access) · **AWS** (the cloud account, through your AWS CLI login).
 - **Call 2:** questions 2–4 together (leave out 2 if neither the scan nor GitHub evidence was chosen).
 
 "Other" (added by the tool) lets the user type a path or another tool:
 
 | # | Header | Question | Options (the tool adds "Other" automatically) | Type |
 |---|---|---|---|---|
-| 1 | What to run | What should I do? | **Security scan and results** (scan the code, report vulnerabilities) · **GitHub evidence** (read-only proof of branch protection, PR reviews, 2FA, Dependabot and more) · **SOC 2 Type II readiness** (questionnaire → gaps + branded policy documents) · **ISO 27001 readiness** (questionnaire → gaps + branded ISMS documents) | **multi-select** |
+| 1 | What to run | What should I do? | **Security scan and results** (scan the code, report vulnerabilities) · **GitHub and AWS evidence** (read-only proof: branch protection, PR reviews and 2FA on GitHub; MFA, logging, public storage and encryption on AWS) · **SOC 2 Type II readiness** (questionnaire → gaps + branded policy documents) · **ISO 27001 readiness** (questionnaire → gaps + branded ISMS documents) | **multi-select** |
 | 2 | Folder | Which folder should I scan? (ask only if the scan or GitHub evidence is selected) | **This project (Recommended)** · **A different folder** (they type the path in "Other") | single |
 | 3 | Ticketing | Which ticketing system do you use? A CSV is always created. | **None, CSV only** · **Jira** · **Linear** · **Asana**. For monday.com, the user picks "Other" and types it: say so in the question text | single |
 | 4 | Results | Where should I save the results? | **audit-results/ in this project (Recommended)** · **Somewhere else** (they type the path in "Other") | single |
 
 Then call `check_setup` once. If a selected part isn't ready
-(`ready.security_scan`, `ready.github_evidence`), show the user the matching
-`next_steps` (install commands, gh login) and ask whether to fix it first or
+(`ready.security_scan`, `ready.github_evidence`, `ready.aws_evidence`), show
+the user the matching `next_steps` (install commands, gh or AWS login) and ask whether to fix it first or
 continue without that part; never fail half-way through a scan instead.
 
 Run the selected parts in this order:
 1. **Security scan** (if selected): the steps below.
 2. **GitHub evidence** (if selected): read `references/github-evidence.md`
    and follow it.
-3. **Readiness assessment** (if SOC 2 and/or ISO 27001 selected): read
+3. **AWS evidence** (if selected): read `references/aws-evidence.md` and
+   follow it. If GitHub evidence ran too, export both sets of findings in
+   **one** `export_findings` call (see that file): a second call would
+   overwrite `control-failures.csv`.
+4. **Readiness assessment** (if SOC 2 and/or ISO 27001 selected): read
    `references/readiness-assessment.md` and follow it. If both frameworks are
    selected, run **one** questionnaire and assess both: most questions are
    shared.

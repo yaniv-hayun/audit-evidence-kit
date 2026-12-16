@@ -1,7 +1,7 @@
 {
   "name": "audit-evidence-kit",
-  "version": "2.1.0",
-  "description": "Free, local security audit and compliance readiness: runs gitleaks, semgrep, osv-scanner and trivy, has Claude verify every finding, maps it to SOC 2 and ISO 27001:2022, assesses SOC 2 Type II / ISO 27001 readiness, and writes branded Word policies plus Jira, Linear, Asana and monday.com import files.",
+  "version": "3.0.0",
+  "description": "Free, local SOC 2 / ISO 27001 starter kit: collects read-only audit evidence from GitHub and AWS, runs gitleaks, semgrep, osv-scanner and trivy, has Claude verify every finding, maps it to SOC 2 and ISO 27001:2022, assesses SOC 2 Type II / ISO 27001 readiness, and writes branded Word policies plus Jira, Linear, Asana and monday.com import files.",
   "author": {
     "name": "yaniv-hayun",
     "url": "https://github.com/yaniv-hayun"
@@ -10,7 +10,7 @@
   "repository": "https://github.com/yaniv-hayun/audit-evidence-kit",
   "license": "MIT",
   "icon": ".claude-plugin/icon.png",
-  "keywords": ["security", "soc2", "iso27001", "compliance", "audit", "policies", "mcp", "claude-skills"],
+  "keywords": ["security", "soc2", "iso27001", "compliance", "audit", "policies", "evidence", "github", "aws", "mcp", "claude-skills"],
   "mcpServers": {
     "scanners": {
       "command": "uv",

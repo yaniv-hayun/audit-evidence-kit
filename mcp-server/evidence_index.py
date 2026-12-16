@@ -32,7 +32,7 @@ class Request:
     soc2: tuple[str, ...]
     iso27001: tuple[str, ...]
     frequency: str
-    github: tuple[str, ...] = ()        # GitHub check IDs (G1...)
+    checks: tuple[str, ...] = ()        # GitHub (G1...) and AWS (A1...) check IDs
     policies: tuple[str, ...] = ()      # substrings of policies/*.docx names
     templates: tuple[str, ...] = ()     # substrings of templates/*.docx names
     scan: tuple[str, ...] = ()          # issue types from security-findings.csv; "*" = all
@@ -59,19 +59,21 @@ REQUESTS: tuple[Request, ...] = (
             "Yearly", policies=("risk-assessment",), templates=("risk-register",),
             manual="This year's risk assessment and the filled-in risk register."),
     Request("R07", "Vulnerability scanning and follow-up of results", ("CC7.1",), ("A.8.8",), "Monthly",
-            github=("G11", "G13"), policies=("vulnerability",), scan=("*",),
+            checks=("G11", "G13"), policies=("vulnerability",), scan=("*",),
             manual="Tickets showing high findings were fixed within the policy deadline."),
     Request("R08", "Penetration test and fixes", ("CC4.1", "CC7.1"), ("A.8.8",), "Yearly",
             manual="Penetration test report and the tickets for its findings."),
     Request("R09", "Access control policy (provisioning, least privilege, removal)",
-            ("CC6.1", "CC6.2", "CC6.3"), ("A.5.15", "A.5.18"), "Yearly", policies=("access-control",)),
+            ("CC6.1", "CC6.2", "CC6.3"), ("A.5.15", "A.5.18"), "Yearly", checks=("A5",),
+            policies=("access-control",)),
     Request("R10", "User access reviews, including admins", ("CC6.2", "CC6.3"), ("A.5.18",), "Quarterly",
-            github=("G9", "G17", "G18"), templates=("access-review",),
+            checks=("G9", "G17", "G18", "A6", "A7"), templates=("access-review",),
             manual="Signed access review for every in-scope system (identity provider, cloud, GitHub)."),
     Request("R11", "MFA enforced on critical systems", ("CC6.1",), ("A.8.5",), "Continuous",
-            github=("G8",), manual="Identity-provider and cloud console MFA settings (screenshot or export)."),
+            checks=("G8", "A1", "A3"),
+            manual="Identity-provider MFA settings (screenshot or export), and GitHub 2FA if G8 doesn't cover it."),
     Request("R12", "Secrets and credentials protected", ("CC6.1",), ("A.5.17", "A.8.24"), "Continuous",
-            github=("G10", "G12", "G14"), scan=("secret",)),
+            checks=("G10", "G12", "G14", "A2", "A4"), scan=("secret",)),
     Request("R13", "New hires: background check, signed policies, access approved", ("CC1.4", "CC6.2"),
             ("A.6.1", "A.6.2"), "Every hire", policies=("human-resources",),
             templates=("onboarding", "nda"),
@@ -82,20 +84,22 @@ REQUESTS: tuple[Request, ...] = (
     Request("R15", "Endpoint security (MDM, disk encryption, screen lock)", ("CC6.8",), ("A.8.1",),
             "Continuous", policies=("endpoint",), manual="MDM or device report for all laptops."),
     Request("R16", "Encryption at rest and in transit", ("CC6.1", "CC6.7"), ("A.8.24",), "Continuous",
-            policies=("encryption",), manual="Cloud configuration showing encryption of storage and databases."),
+            checks=("A14", "A15"), policies=("encryption",),
+            manual="Encryption settings for anything the AWS checks don't cover (other clouds, SaaS data stores)."),
     Request("R17", "Code changes need review: branch protection and rules", ("CC8.1",), ("A.8.32",),
-            "Continuous", github=("G1", "G2", "G3", "G4", "G5", "G16", "G17"),
+            "Continuous", checks=("G1", "G2", "G3", "G4", "G5", "G16", "G17"),
             policies=("change-management", "secure-development"), templates=("change-review",)),
     Request("R18", "Production changes in the period: approved before release", ("CC8.1",), ("A.8.32",),
-            "Every change", github=("G6", "G7"),
+            "Every change", checks=("G6", "G7"),
             manual="Deployment records for the sampled changes, if deploys aren't tied to merges."),
     Request("R19", "Logging, monitoring and alerting", ("CC7.2",), ("A.8.15", "A.8.16"), "Continuous",
-            policies=("logging",), manual="Logging and alerting configuration, and log retention settings."),
+            checks=("A8", "A9", "A10", "A11"), policies=("logging",),
+            manual="Who receives alerts (GuardDuty, application errors), and log retention settings."),
     Request("R20", "Incident response plan and incident records", ("CC7.3", "CC7.4", "CC7.5"),
             ("A.5.24", "A.5.25", "A.5.26"), "Every incident", policies=("incident",),
             templates=("incident-report",), manual="List of incidents in the period (or a signed 'none')."),
     Request("R21", "Business continuity, backups and a restore test", ("CC7.5", "A1.2", "A1.3"),
-            ("A.5.30", "A.8.13"), "Yearly", policies=("business-continuity", "backup"),
+            ("A.5.30", "A.8.13"), "Yearly", checks=("A15", "A17"), policies=("business-continuity", "backup"),
             templates=("restore-test",), manual="Backup job logs and this year's restore test result."),
     Request("R22", "Vendor management and review of vendors' SOC 2 reports", ("CC9.2",),
             ("A.5.19", "A.5.20", "A.5.22"), "Yearly", policies=("vendor",), templates=("vendor",),
@@ -108,7 +112,10 @@ REQUESTS: tuple[Request, ...] = (
     Request("R25", "Controls are monitored and gaps tracked", ("CC4.1", "CC4.2"), ("A.5.35",), "Monthly",
             readiness_report=True,
             manual="Your own record of reviewing these results (e.g. monthly review notes)."),
+    Request("R26", "Network and storage not exposed to the internet", ("CC6.6",), ("A.8.20", "A.8.3"),
+            "Continuous", checks=("A12", "A13", "A16")),
 )
+SOURCES = {"G": ("github", "GitHub"), "A": ("aws", "AWS")}   # check-ID prefix -> evidence folder, label
 
 CHECK_WORDS = {"pass": "pass", "fail": "FAIL", "warn": "to review", "info": "info",
                "not_applicable": "n/a", "not_available": "not available",
@@ -132,9 +139,9 @@ class Row:
 
 # ---------------------------------------------------------------- reading the results folder
 
-def latest_github_run(root: Path) -> dict | None:
-    """Newest evidence/github/<date>/ with a manifest, plus its check results."""
-    base = root / "evidence" / "github"
+def latest_run(root: Path, source: str) -> dict | None:
+    """Newest evidence/<source>/<date>/ with a manifest, plus its check results."""
+    base = root / "evidence" / source
     runs = sorted(p for p in base.glob("*/manifest.json")) if base.is_dir() else []
     if not runs:
         return None
@@ -148,7 +155,7 @@ def latest_github_run(root: Path) -> dict | None:
     collected = manifest.get("collected_at")
     checks = {r["check"]: r for r in history if r.get("collected_at") == collected}
     run_dates = sorted({r["collected_at"] for r in history if r.get("collected_at")})
-    return {"folder": folder, "manifest": manifest, "checks": checks, "run_dates": run_dates}
+    return {"folder": folder, "manifest": manifest, "checks": checks, "run_dates": run_dates, "source": source}
 
 
 def read_csv(path: Path) -> list[dict]:
@@ -188,21 +195,25 @@ def short(text: str) -> str:
     return text if len(text) <= DETAIL_CHARS else text[:DETAIL_CHARS].rstrip() + "…"
 
 
-def github_evidence_for(row: Row, gh: dict, root: Path) -> None:
-    folder, manifest = gh["folder"], gh["manifest"]
-    files = [f["path"] for f in manifest.get("files", [])]
-    shots = manifest.get("screenshots") or {}
-    pages = shots.get("pages", []) if isinstance(shots, dict) else []
-    for cid in row.req.github:
-        result = gh["checks"].get(cid)
+def check_evidence_for(row: Row, runs: dict[str, dict], root: Path) -> None:
+    for cid in row.req.checks:
+        source, label = SOURCES[cid[0]]
+        run = runs.get(source)
+        if not run:
+            continue
+        folder, manifest = run["folder"], run["manifest"]
+        files = [f["path"] for f in manifest.get("files", [])]
+        shots = manifest.get("screenshots") or {}
+        pages = shots.get("pages", []) if isinstance(shots, dict) else []
+        result = run["checks"].get(cid)
         if result:
             status = result.get("status", "")
-            row.evidence.append(f"GitHub {cid} ({result.get('title', '')}): {CHECK_WORDS.get(status, status)}")
+            row.evidence.append(f"{label} {cid} ({result.get('title', '')}): {CHECK_WORDS.get(status, status)}")
             row.proven |= status in COUNTS_AS_EVIDENCE
             if status == "fail":
-                row.open_items.append(f"GitHub {cid} failed: {short(result.get('detail', ''))}")
+                row.open_items.append(f"{label} {cid} failed: {short(result.get('detail', ''))}")
             elif status == "warn":
-                row.open_items.append(f"GitHub {cid} to review: {short(result.get('detail', ''))}")
+                row.open_items.append(f"{label} {cid} to review: {short(result.get('detail', ''))}")
         for p in files:
             if p.startswith(f"raw/{cid}-") or (cid == "G6" and p == "pr-sample.csv"):
                 row.evidence.append(rel(root, folder / p))
@@ -217,7 +228,7 @@ def build(results_dir: str, now: datetime | None = None) -> dict:
         raise ValueError(f"Not a folder: {root}")
     now = now or datetime.now(timezone.utc)
 
-    gh = latest_github_run(root)
+    runs = {src: run for src, _ in SOURCES.values() if (run := latest_run(root, src))}
     policies, templates = docx_files(root, "policies"), docx_files(root, "templates")
     scan_rows = [r for r in read_csv(root / "security-findings.csv") if r.get("Status", "Open") == "Open"]
     gap_rows = [r for r in read_csv(root / "readiness-gaps.csv") if r.get("Status", "Open") == "Open"]
@@ -227,8 +238,7 @@ def build(results_dir: str, now: datetime | None = None) -> dict:
     rows = []
     for req in REQUESTS:
         row = Row(req)
-        if gh and req.github:
-            github_evidence_for(row, gh, root)
+        check_evidence_for(row, runs, root)
         if req.scan and scan_report.is_file():
             row.evidence.append(rel(root, scan_report))
             row.proven = True
@@ -242,8 +252,10 @@ def build(results_dir: str, now: datetime | None = None) -> dict:
         if req.readiness_report and readiness_report.is_file():
             row.evidence.append(rel(root, readiness_report))
             row.proven = True
-        if req.readiness_report and gh and len(gh["run_dates"]) > 0:
-            row.evidence.append(f"evidence/github/history.csv ({len(gh['run_dates'])} GitHub run(s))")
+        if req.readiness_report:
+            for src, label in SOURCES.values():
+                if src in runs:
+                    row.evidence.append(f"evidence/{src}/history.csv ({len(runs[src]['run_dates'])} {label} run(s))")
         if req.readiness_report:
             for kind in run_history.KINDS:
                 n = len(run_history.snapshots(root, kind))
@@ -265,14 +277,15 @@ def build(results_dir: str, now: datetime | None = None) -> dict:
         rows.append(row)
 
     md_path, csv_path = root / "evidence-index.md", root / "evidence-index.csv"
-    md_path.write_text(render_md(rows, gh, now))
+    md_path.write_text(render_md(rows, runs, now))
     write_index_csv(csv_path, rows)
     counts = {s: sum(r.status == s for r in rows) for s in STATUS_ORDER}
     return {
         "files": [str(md_path), str(csv_path)],
         "requests": len(rows),
         "status_counts": counts,
-        "github_runs": len(gh["run_dates"]) if gh else 0,
+        "github_runs": len(runs["github"]["run_dates"]) if "github" in runs else 0,
+        "aws_runs": len(runs["aws"]["run_dates"]) if "aws" in runs else 0,
         "summary": " · ".join(f"{n} {s.lower()}" for s, n in counts.items() if n),
     }
 
@@ -283,7 +296,7 @@ def cell(items: list[str]) -> str:
     return "<br>".join(i.replace("|", "\\|") for i in items) or "—"
 
 
-def render_md(rows: list[Row], gh: dict | None, now: datetime) -> str:
+def render_md(rows: list[Row], runs: dict[str, dict], now: datetime) -> str:
     counts = {s: sum(r.status == s for r in rows) for s in STATUS_ORDER}
     out = [
         "# Evidence Index",
@@ -295,14 +308,16 @@ def render_md(rows: list[Row], gh: dict | None, now: datetime) -> str:
         "",
         "**Summary:** " + " · ".join(f"{n} {s.lower()}" for s, n in counts.items() if n),
     ]
-    if gh:
-        dates = gh["run_dates"]
-        repo = gh["manifest"].get("repository", "")
+    for src, label in SOURCES.values():
+        run = runs.get(src)
+        if not run:
+            out.append(f"**{label} evidence:** not collected yet. Run the {label} evidence part of the audit.  ")
+            continue
+        dates = run["run_dates"] or [run["manifest"].get("collected_at", "")]
+        what = run["manifest"].get("repository") or f"account {run['manifest'].get('account', '')}"
         span = f"from {dates[0][:10]} to {dates[-1][:10]}" if len(dates) > 1 else f"on {dates[0][:10]}"
-        out.append(f"**GitHub evidence:** {repo}, {len(dates)} run(s) {span}. "
-                   "Type II needs runs across the whole audit period: run it monthly.")
-    else:
-        out.append("**GitHub evidence:** not collected yet. Run the GitHub evidence part of the audit.")
+        out.append(f"**{label} evidence:** {what}, {len(dates)} run(s) {span}. "
+                   "Type II needs runs across the whole audit period: run it monthly.  ")
     out += [
         "",
         "Status: **Open items** = something failed or is still open; **Collected** = the files below "

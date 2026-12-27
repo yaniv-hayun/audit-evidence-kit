@@ -43,7 +43,9 @@ Pass them **unchanged** (keep each `id`) to `export_findings` with
 `kind: "control-failures"`, the chosen ticketing system and `output_dir`.
 If GitHub evidence also ran in this session, pass the GitHub `findings` and
 the AWS `findings` together in this **one** call: a second call would
-overwrite `control-failures.csv`. If there are no findings, still call it
+overwrite `control-failures.csv`. If Google Cloud evidence is selected too,
+don't export yet: it runs next and exports everything together
+(`references/gcp-evidence.md`, step 4). If there are no findings, still call it
 with an empty list (that saves the run for the next comparison).
 
 Then call `compare_runs(results_dir, kind="control-failures")` and keep its
@@ -80,8 +82,8 @@ The `limits` list, plus every `notes` line. Say which regions were not
 checked if the user chose only one.
 ```
 
-If GitHub evidence also ran, the GitHub report stays separate
-(`github-evidence-report.md`); the evidence index (built at the end of the
+If GitHub or Google Cloud evidence also ran, their reports stay separate
+(`github-evidence-report.md`, `gcp-evidence-report.md`); the evidence index (built at the end of the
 run) brings both together for the auditor.
 
 ## 6. Monthly runs

@@ -8,8 +8,10 @@
 
 A Claude Code plugin that collects **SOC 2 / ISO 27001 evidence from GitHub**
 (branch protection, PR approvals, direct pushes, 2FA, Dependabot, secret
-scanning, rule bypasses) **and AWS** (root and user MFA, access keys,
-CloudTrail, GuardDuty, public S3, encryption, open ports, backups), assesses your readiness, writes branded policies,
+scanning, rule bypasses), **AWS** (root and user MFA, access keys,
+CloudTrail, GuardDuty, public S3, encryption, open ports, backups) and **Google
+Cloud** (IAM owners, service account keys, audit logs, public buckets, Cloud
+SQL, firewall rules), assesses your readiness, writes branded policies,
 and audits your code for security vulnerabilities, all mapped to **SOC 2 and
 ISO 27001:2022 controls**.
 
@@ -118,7 +120,7 @@ Claude first asks what you want. You can pick **more than one**:
 | Option | What happens | Output |
 |---|---|---|
 | **Security scan** | 4 scanners + Claude's review of your code | `security-audit-report.md`, `security-findings*.csv` |
-| **GitHub evidence** | Read-only checks of your repository's GitHub settings and history (see [below](#github-evidence)), with every API response saved and hashed | `github-evidence-report.md`, `evidence/github/`, `control-failures*.csv` |
+| **GitHub and cloud evidence** | Read-only checks, with every response saved and hashed. Claude then asks where from (one or more): **GitHub** (your repository's settings and history, see [below](#github-evidence)), **AWS** (an account, through your AWS CLI login, see [AWS evidence](#aws-evidence)), **Google Cloud** (a project, through your gcloud login, see [Google Cloud evidence](#google-cloud-evidence)) | `github-evidence-report.md`, `aws-evidence-report.md`, `gcp-evidence-report.md`, `evidence/<github, aws or gcp>/`, `control-failures*.csv` |
 | **SOC 2 Type II readiness** | A company questionnaire (roles, HR, access, engineering, vendors...), then a gap analysis against the Trust Services Criteria | `readiness-report.md`, `readiness-gaps*.csv`, `company-profile.md` |
 | **ISO 27001 readiness** | The same questionnaire plus ISO-specific questions (ISMS scope, Statement of Applicability, internal audit, management review) | Same files, mapped to ISO clauses and Annex A |
 
@@ -153,7 +155,10 @@ In the same first message Claude also asks:
 | `aws-evidence-report.md` | AWS evidence: each check, failed controls, IAM access review |
 | `evidence/aws/<date>/` | Raw AWS API responses, `summary.md`, `manifest.json` (SHA-256 of every file) |
 | `evidence/aws/history.csv` | One row per AWS check per run |
-| `control-failures.csv` | Every failed GitHub and AWS check, one row each |
+| `gcp-evidence-report.md` | Google Cloud evidence: each check, failed controls, owners and editors to review |
+| `evidence/gcp/<date>/` | Raw gcloud responses, `summary.md`, `manifest.json` (SHA-256 of every file) |
+| `evidence/gcp/history.csv` | One row per Google Cloud check per run |
+| `control-failures.csv` | Every failed GitHub, AWS and Google Cloud check, one row each |
 | `history/` | A snapshot of each export, for the "Since last run" section (new / fixed / still open) |
 | `readiness-report.md` | SOC 2 / ISO 27001 gaps, roles to assign, open decisions, timeline |
 | `readiness-gaps.csv` | Every readiness gap, one row each |
@@ -283,6 +288,40 @@ AWS shows current settings only: run it monthly and `evidence/aws/history.csv`
 becomes the month-by-month proof. IAM roles and IAM Identity Center users
 aren't reviewed yet (check MFA there).
 
+## Google Cloud evidence
+
+The same for a Google Cloud project, with your own gcloud login (you pick the
+project), **read-only**: only `list`, `describe` and `get-iam-policy`
+commands, always with `--quiet`, so gcloud never enables an API. The
+**Security Reviewer** and **Viewer** roles on the project cover everything it
+reads. Checks follow the CIS Google Cloud Foundations Benchmark.
+
+| # | Check | Pass when | SOC 2 | ISO 27001:2022 |
+|---|---|---|---|---|
+| GC1 | No personal Gmail accounts have access | No @gmail.com member in the project IAM policy | CC6.1, CC6.2 | A.5.16, A.5.18 |
+| GC2 | Owners and editors listed | Evidence for the access review | CC6.2, CC6.3 | A.5.15, A.8.2 |
+| GC3 | Service accounts have no admin roles | No Owner, Editor or *Admin role on a service account | CC6.1, CC6.3 | A.8.2 |
+| GC4 | No one can impersonate every service account | No project-wide Service Account User / Token Creator | CC6.1, CC6.3 | A.8.2, A.5.15 |
+| GC5 | Service account keys rotated | No user-managed key older than 90 days | CC6.1 | A.5.17 |
+| GC6 | API keys restricted | Every key limited to APIs and to websites, IPs or apps | CC6.1 | A.5.17 |
+| GC7 | Data Access audit logs on | Admin Read, Data Read, Data Write for all services | CC7.2 | A.8.15 |
+| GC8 | Logs kept for at least 365 days | A sink exporting all logs, or a log bucket kept 365+ days | CC7.2 | A.8.15 |
+| GC9 | Alerts on IAM permission changes | An enabled alerting policy on SetIamPolicy | CC7.2 | A.8.16 |
+| GC10 | No public Cloud Storage buckets | No allUsers / allAuthenticatedUsers on a bucket | CC6.1, CC6.6 | A.8.3 |
+| GC11 | Uniform bucket-level access on | On for every bucket | CC6.1 | A.8.3 |
+| GC12 | Cloud SQL private, backed up, encrypted in transit | No 0.0.0.0/0 network, backups on, SSL required | CC6.1, CC6.7, A1.2 | A.8.24, A.8.13, A.8.20 |
+| GC13 | No admin or database ports open | No 0.0.0.0/0 or ::/0 firewall rule on SSH, RDP or database ports | CC6.6 | A.8.20 |
+| GC14 | Default network removed | No network named `default` | CC6.6 | A.8.20 |
+| GC15 | VPC flow logs on | On for every subnet | CC7.2 | A.8.16 |
+| GC16 | VMs don't use the default service account with full access | No VM on the default compute service account or the cloud-platform scope | CC6.1, CC6.3 | A.8.2 |
+| GC17 | OS Login on for VMs | `enable-oslogin = TRUE` in project metadata | CC6.1 | A.8.5, A.5.17 |
+
+A service the project doesn't use (its API is off) counts as n/a, not a gap.
+Failed checks go into the same `control-failures.csv`, with stable IDs.
+Only the project's own IAM policy is read (not folder or organization roles),
+and 2-step verification for people lives in Google Workspace or Cloud
+Identity, so check it there.
+
 ## Repository layout
 
 ```
@@ -302,6 +341,7 @@ skills/security-audit/
     github-evidence.md        GitHub evidence procedure and report template
     github-evidence-workflow.yml  optional monthly evidence workflow
     aws-evidence.md           AWS evidence procedure and report template
+    gcp-evidence.md           Google Cloud evidence procedure and report template
 mcp-server/
   server.py            MCP tools (thin wrappers)
   scanners.py          runs the scanners, normalizes their output
@@ -310,9 +350,10 @@ mcp-server/
   documents.py         branded Word (.docx) rendering
   github_evidence.py   read-only GitHub evidence collector (also a command-line tool)
   aws_evidence.py      read-only AWS evidence collector (also a command-line tool)
+  gcp_evidence.py      read-only Google Cloud evidence collector (also a command-line tool)
   screenshots.py       optional dated screenshots (new browser or Claude in Chrome): page list, date strip, manifest
   capture_github.py    the browser part (Playwright, run in its own process)
-  setup_check.py       which tools are installed, gh login and scopes
+  setup_check.py       which tools are installed, gh, AWS and gcloud logins
   run_history.py       run snapshots and "since last run" comparison
   evidence_index.py    evidence index: auditor requests mapped to the evidence files
   tests/               automated tests (pytest)
@@ -371,6 +412,8 @@ before running it:
 | Nothing (download only) | Your company website, only if you give its URL for branding | Fetches the homepage and logo images from your own machine; only images and colors are kept |
 | GitHub API requests (read-only), only if you choose GitHub evidence | **GitHub**, with your own `gh` login | Reads your repository's settings, PRs, commits and alert counts. Nothing is sent anywhere else. Secret-scanning alerts are never downloaded (the API returns the secrets in plain text) |
 | Nothing new (browser pages only), only if you choose screenshots | **GitHub**, in a browser you sign in to yourself, or your own Chrome via Claude in Chrome | Opens your repository's settings and PR pages to capture them. With the new-browser option, Playwright and its browser are downloaded once from PyPI and Playwright's CDN. With Claude in Chrome, the screenshots pass through Claude like any page Claude views in the extension |
+| AWS API requests (read-only), only if you choose AWS evidence | **AWS**, with your own AWS CLI profile | Reads account settings (IAM, CloudTrail, GuardDuty, S3, EC2, RDS, Backup). Only list, describe and get calls; no key values, bucket policies or parameter values are read |
+| Google Cloud API requests (read-only), only if you choose Google Cloud evidence | **Google Cloud**, with your own gcloud login | Reads the project's IAM policy, service accounts, logging, storage, Cloud SQL and Compute Engine settings. Only list, describe and get-iam-policy commands; no key material or secret values are read |
 | **Reports and CSVs** | **Your disk only** (`audit-results/` by default) | Never uploaded. Ticket files are imported into Jira, Linear, Asana or monday only if *you* import them |
 
 If your private package names are sensitive (they can reveal internal

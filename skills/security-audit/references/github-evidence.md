@@ -95,8 +95,9 @@ Claude in Chrome extension, and offer the other two.
    with Claude in Chrome, and list the skipped pages with their reasons.
 
 ## 3. Export failed checks
-If AWS evidence was also selected, don't export yet: collect the AWS evidence
-first and export both together (`references/aws-evidence.md`, step 4).
+If AWS or Google Cloud evidence was also selected, don't export yet: collect
+that evidence first and export everything together in one call (step 4 of
+`references/aws-evidence.md` / `references/gcp-evidence.md`).
 
 `findings` holds the failed checks (`control-failure`) and the access-review
 items (`access-review`: unknown commit authors, possible duplicate accounts,

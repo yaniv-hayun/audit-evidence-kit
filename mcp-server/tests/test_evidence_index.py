@@ -170,3 +170,30 @@ def test_aws_evidence_is_mapped(tmp_path):
     assert rows["R26"]["Open Items"] == "AWS A16 failed: sg-1 open: 22 SSH"
     assert out["aws_runs"] == 1
     assert "AWS evidence:** account 123456789012, 1 run(s) on 2026-12-14" in (tmp_path / "evidence-index.md").read_text()
+
+
+def test_gcp_evidence_is_mapped_and_not_mistaken_for_github(tmp_path):
+    folder = tmp_path / "evidence" / "gcp" / "2026-12-27"
+    (folder / "raw").mkdir(parents=True)
+    (folder / "raw" / "GC1-iam-policy.json").write_text("{}")
+    (folder / "manifest.json").write_text(json.dumps({"project": "acme-prod", "collected_at": COLLECTED,
+                                                      "files": [{"path": "raw/GC1-iam-policy.json"}]}))
+    write_rows(tmp_path / "evidence" / "gcp" / "history.csv",
+               ["collected_at", "project", "check", "title", "status", "detail", "evidence_folder"],
+               [[COLLECTED, "acme-prod", "GC1", "No personal Gmail accounts have access", "pass", "", "2026-12-27"],
+                [COLLECTED, "acme-prod", "GC13", "No admin ports open", "fail", "allow-ssh: 22 SSH", "2026-12-27"]])
+    out = evidence_index.build(str(tmp_path))
+    rows = by_id(tmp_path)
+    assert "Google Cloud GC1 (No personal Gmail accounts have access): pass" in rows["R10"]["Evidence"]
+    assert "evidence/gcp/2026-12-27/raw/GC1-iam-policy.json" in rows["R10"]["Evidence"]
+    assert rows["R26"]["Open Items"] == "Google Cloud GC13 failed: allow-ssh: 22 SSH"
+    assert out["gcp_runs"] == 1 and out["github_runs"] == 0
+    md = (tmp_path / "evidence-index.md").read_text()
+    assert "Google Cloud evidence:** project acme-prod, 1 run(s)" in md
+    assert "GitHub evidence:** not collected yet" in md
+
+
+def test_check_prefixes():
+    assert evidence_index.source_of("GC12") == ("gcp", "Google Cloud")
+    assert evidence_index.source_of("G12") == ("github", "GitHub")
+    assert evidence_index.source_of("A12") == ("aws", "AWS")

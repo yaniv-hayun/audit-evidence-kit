@@ -32,7 +32,7 @@ class Request:
     soc2: tuple[str, ...]
     iso27001: tuple[str, ...]
     frequency: str
-    checks: tuple[str, ...] = ()        # GitHub (G1...) and AWS (A1...) check IDs
+    checks: tuple[str, ...] = ()        # GitHub (G1...), AWS (A1...) and Google Cloud (GC1...) check IDs
     policies: tuple[str, ...] = ()      # substrings of policies/*.docx names
     templates: tuple[str, ...] = ()     # substrings of templates/*.docx names
     scan: tuple[str, ...] = ()          # issue types from security-findings.csv; "*" = all
@@ -64,16 +64,17 @@ REQUESTS: tuple[Request, ...] = (
     Request("R08", "Penetration test and fixes", ("CC4.1", "CC7.1"), ("A.8.8",), "Yearly",
             manual="Penetration test report and the tickets for its findings."),
     Request("R09", "Access control policy (provisioning, least privilege, removal)",
-            ("CC6.1", "CC6.2", "CC6.3"), ("A.5.15", "A.5.18"), "Yearly", checks=("A5",),
+            ("CC6.1", "CC6.2", "CC6.3"), ("A.5.15", "A.5.18"), "Yearly", checks=("A5", "GC3", "GC4", "GC16"),
             policies=("access-control",)),
     Request("R10", "User access reviews, including admins", ("CC6.2", "CC6.3"), ("A.5.18",), "Quarterly",
-            checks=("G9", "G17", "G18", "A6", "A7"), templates=("access-review",),
+            checks=("G9", "G17", "G18", "A6", "A7", "GC1", "GC2"), templates=("access-review",),
             manual="Signed access review for every in-scope system (identity provider, cloud, GitHub)."),
     Request("R11", "MFA enforced on critical systems", ("CC6.1",), ("A.8.5",), "Continuous",
-            checks=("G8", "A1", "A3"),
-            manual="Identity-provider MFA settings (screenshot or export), and GitHub 2FA if G8 doesn't cover it."),
+            checks=("G8", "A1", "A3", "GC17"),
+            manual="Identity-provider MFA settings (screenshot or export; for Google Cloud, the Google Workspace or "
+                   "Cloud Identity 2-step verification setting), and GitHub 2FA if G8 doesn't cover it."),
     Request("R12", "Secrets and credentials protected", ("CC6.1",), ("A.5.17", "A.8.24"), "Continuous",
-            checks=("G10", "G12", "G14", "A2", "A4"), scan=("secret",)),
+            checks=("G10", "G12", "G14", "A2", "A4", "GC5", "GC6"), scan=("secret",)),
     Request("R13", "New hires: background check, signed policies, access approved", ("CC1.4", "CC6.2"),
             ("A.6.1", "A.6.2"), "Every hire", policies=("human-resources",),
             templates=("onboarding", "nda"),
@@ -84,8 +85,8 @@ REQUESTS: tuple[Request, ...] = (
     Request("R15", "Endpoint security (MDM, disk encryption, screen lock)", ("CC6.8",), ("A.8.1",),
             "Continuous", policies=("endpoint",), manual="MDM or device report for all laptops."),
     Request("R16", "Encryption at rest and in transit", ("CC6.1", "CC6.7"), ("A.8.24",), "Continuous",
-            checks=("A14", "A15"), policies=("encryption",),
-            manual="Encryption settings for anything the AWS checks don't cover (other clouds, SaaS data stores)."),
+            checks=("A14", "A15", "GC12"), policies=("encryption",),
+            manual="Encryption settings for anything the cloud checks don't cover (other clouds, SaaS data stores)."),
     Request("R17", "Code changes need review: branch protection and rules", ("CC8.1",), ("A.8.32",),
             "Continuous", checks=("G1", "G2", "G3", "G4", "G5", "G16", "G17"),
             policies=("change-management", "secure-development"), templates=("change-review",)),
@@ -93,13 +94,13 @@ REQUESTS: tuple[Request, ...] = (
             "Every change", checks=("G6", "G7"),
             manual="Deployment records for the sampled changes, if deploys aren't tied to merges."),
     Request("R19", "Logging, monitoring and alerting", ("CC7.2",), ("A.8.15", "A.8.16"), "Continuous",
-            checks=("A8", "A9", "A10", "A11"), policies=("logging",),
-            manual="Who receives alerts (GuardDuty, application errors), and log retention settings."),
+            checks=("A8", "A9", "A10", "A11", "GC7", "GC8", "GC9", "GC15"), policies=("logging",),
+            manual="Who receives alerts (GuardDuty, Cloud Monitoring, application errors), and log retention settings."),
     Request("R20", "Incident response plan and incident records", ("CC7.3", "CC7.4", "CC7.5"),
             ("A.5.24", "A.5.25", "A.5.26"), "Every incident", policies=("incident",),
             templates=("incident-report",), manual="List of incidents in the period (or a signed 'none')."),
     Request("R21", "Business continuity, backups and a restore test", ("CC7.5", "A1.2", "A1.3"),
-            ("A.5.30", "A.8.13"), "Yearly", checks=("A15", "A17"), policies=("business-continuity", "backup"),
+            ("A.5.30", "A.8.13"), "Yearly", checks=("A15", "A17", "GC12"), policies=("business-continuity", "backup"),
             templates=("restore-test",), manual="Backup job logs and this year's restore test result."),
     Request("R22", "Vendor management and review of vendors' SOC 2 reports", ("CC9.2",),
             ("A.5.19", "A.5.20", "A.5.22"), "Yearly", policies=("vendor",), templates=("vendor",),
@@ -113,9 +114,16 @@ REQUESTS: tuple[Request, ...] = (
             readiness_report=True,
             manual="Your own record of reviewing these results (e.g. monthly review notes)."),
     Request("R26", "Network and storage not exposed to the internet", ("CC6.6",), ("A.8.20", "A.8.3"),
-            "Continuous", checks=("A12", "A13", "A16")),
+            "Continuous", checks=("A12", "A13", "A16", "GC10", "GC11", "GC13", "GC14")),
 )
-SOURCES = {"G": ("github", "GitHub"), "A": ("aws", "AWS")}   # check-ID prefix -> evidence folder, label
+# check-ID prefix -> evidence folder, label (in the order the index shows them)
+SOURCES = {"G": ("github", "GitHub"), "A": ("aws", "AWS"), "GC": ("gcp", "Google Cloud")}
+
+
+def source_of(cid: str) -> tuple[str, str]:
+    """Longest matching prefix wins: GC12 is Google Cloud, not GitHub."""
+    prefix = max((p for p in SOURCES if cid.startswith(p)), key=len)
+    return SOURCES[prefix]
 
 CHECK_WORDS = {"pass": "pass", "fail": "FAIL", "warn": "to review", "info": "info",
                "not_applicable": "n/a", "not_available": "not available",
@@ -197,7 +205,7 @@ def short(text: str) -> str:
 
 def check_evidence_for(row: Row, runs: dict[str, dict], root: Path) -> None:
     for cid in row.req.checks:
-        source, label = SOURCES[cid[0]]
+        source, label = source_of(cid)
         run = runs.get(source)
         if not run:
             continue
@@ -286,6 +294,7 @@ def build(results_dir: str, now: datetime | None = None) -> dict:
         "status_counts": counts,
         "github_runs": len(runs["github"]["run_dates"]) if "github" in runs else 0,
         "aws_runs": len(runs["aws"]["run_dates"]) if "aws" in runs else 0,
+        "gcp_runs": len(runs["gcp"]["run_dates"]) if "gcp" in runs else 0,
         "summary": " · ".join(f"{n} {s.lower()}" for s, n in counts.items() if n),
     }
 
@@ -314,7 +323,8 @@ def render_md(rows: list[Row], runs: dict[str, dict], now: datetime) -> str:
             out.append(f"**{label} evidence:** not collected yet. Run the {label} evidence part of the audit.  ")
             continue
         dates = run["run_dates"] or [run["manifest"].get("collected_at", "")]
-        what = run["manifest"].get("repository") or f"account {run['manifest'].get('account', '')}"
+        m = run["manifest"]
+        what = m.get("repository") or (f"project {m['project']}" if m.get("project") else f"account {m.get('account', '')}")
         span = f"from {dates[0][:10]} to {dates[-1][:10]}" if len(dates) > 1 else f"on {dates[0][:10]}"
         out.append(f"**{label} evidence:** {what}, {len(dates)} run(s) {span}. "
                    "Type II needs runs across the whole audit period: run it monthly.  ")

@@ -22,6 +22,7 @@ TOOLS = [
     ("trivy", ["--version"], "security scan: Dockerfile / Terraform / Kubernetes"),
     ("gh", ["--version"], "GitHub evidence"),
     ("aws", ["--version"], "AWS evidence"),
+    ("gcloud", ["--version"], "Google Cloud evidence"),
 ]
 SECURITY_SCAN = ("gitleaks", "semgrep", "osv-scanner", "trivy")
 REQUIRED_SCOPES = ("repo", "read:org")
@@ -34,8 +35,9 @@ LINUX_INSTALL = {
     "trivy": "see https://trivy.dev/latest/getting-started/installation/",
     "gh": "see https://github.com/cli/cli/blob/trunk/docs/install_linux.md",
     "aws": "see https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+    "gcloud": "see https://cloud.google.com/sdk/docs/install",
 }
-BREW_NAMES = {"aws": "awscli"}
+BREW_NAMES = {"aws": "awscli", "gcloud": "--cask google-cloud-sdk"}
 
 
 def os_name() -> str:
@@ -46,6 +48,8 @@ def os_name() -> str:
 
 
 def install_command(tool: str, os_: str, has_brew: bool) -> str:
+    if tool == "gcloud" and os_ != "macos":   # the Homebrew cask is macOS-only
+        return "use WSL 2, then follow the Linux steps" if os_ == "windows" else LINUX_INSTALL[tool]
     if os_ == "macos" or has_brew:
         return f"brew install {BREW_NAMES.get(tool, tool)}"
     if os_ == "windows":
@@ -115,6 +119,27 @@ def aws_profiles(aws: str | None) -> dict:
     return result
 
 
+def gcp_login(gcloud: str | None) -> dict:
+    """Whether gcloud has an active account, and its default project. Local only
+    (no network call), and no account names: the GCP evidence step asks the
+    user which project to use."""
+    if not gcloud:
+        return {"logged_in": False, "problem": "gcloud is not installed"}
+    try:
+        accounts = subprocess.run([gcloud, "auth", "list", "--filter=status:ACTIVE", "--format=value(account)"],
+                                  capture_output=True, text=True, timeout=30).stdout.strip()
+        project = subprocess.run([gcloud, "config", "get-value", "project", "--quiet"],
+                                 capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        accounts, project = "", ""
+    result = {"logged_in": bool(accounts),
+              "default_project": project if project and project != "(unset)" else None}
+    if not accounts:
+        result["problem"] = "gcloud is not signed in"
+        result["fix"] = "gcloud auth login"
+    return result
+
+
 def screenshots_ready() -> dict:
     import screenshots   # imported here: it pulls in Pillow, which check() otherwise doesn't need
     entry = {"name": "chromium (Playwright)", "installed": screenshots.browser_installed(),
@@ -139,6 +164,7 @@ def check() -> dict:
     installed = {t["name"] for t in tools if t["installed"]}
     auth = gh_auth(find("gh"))
     aws = aws_profiles(find("aws"))
+    gcp = gcp_login(find("gcloud"))
     ready_scan = all(t in installed for t in SECURITY_SCAN)
     ready_gh = "gh" in installed and auth.get("logged_in", False) and not auth.get("missing_scopes")
     missing = [t for t in tools if not t["installed"]]
@@ -147,6 +173,8 @@ def check() -> dict:
         next_steps.append(f"gh login: {auth['fix']}")
     if "aws" in installed and aws.get("fix"):
         next_steps.append(f"AWS login: {aws['fix']}")
+    if "gcloud" in installed and gcp.get("fix"):
+        next_steps.append(f"Google Cloud login: {gcp['fix']}")
     shots = screenshots_ready()
     if not shots["installed"]:
         next_steps.append(f"(optional) screenshots browser: {shots['install']}")
@@ -156,11 +184,13 @@ def check() -> dict:
         "tools": tools,
         "gh_auth": auth,
         "aws": aws,
+        "gcp": gcp,
         "optional": [shots],
         "ready": {
             "security_scan": ready_scan,
             "github_evidence": ready_gh,
             "aws_evidence": "aws" in installed and not aws.get("problem"),
+            "gcp_evidence": "gcloud" in installed and gcp.get("logged_in", False),
             "readiness_and_documents": True,   # pure Python: always available
             "github_screenshots": ready_gh and shots["installed"],
         },

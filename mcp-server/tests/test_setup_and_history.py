@@ -20,7 +20,7 @@ def finding(fid, title="x"):
 
 def test_check_setup_reports_every_tool():
     result = setup_check.check()
-    assert [t["name"] for t in result["tools"]] == ["uv", "gitleaks", "semgrep", "osv-scanner", "trivy", "gh", "aws"]
+    assert [t["name"] for t in result["tools"]] == ["uv", "gitleaks", "semgrep", "osv-scanner", "trivy", "gh", "aws", "gcloud"]
     for t in result["tools"]:
         assert t["installed"] == ("version" in t) and t["installed"] != ("install" in t)
     assert result["ready"]["readiness_and_documents"] is True
@@ -72,6 +72,24 @@ def test_aws_profiles_are_listed(monkeypatch, tmp_path):
     fake.chmod(0o755)
     result = setup_check.aws_profiles(str(fake))
     assert result["profiles"] == ["default", "prod"] and "problem" not in result
+
+
+def test_gcloud_install_commands():
+    assert setup_check.install_command("gcloud", "macos", True) == "brew install --cask google-cloud-sdk"
+    assert "cloud.google.com/sdk" in setup_check.install_command("gcloud", "linux", True)   # no casks on Linux
+
+
+def test_gcloud_login_and_default_project(tmp_path):
+    fake = tmp_path / "gcloud"
+    fake.write_text('#!/bin/sh\nif [ "$1" = auth ]; then echo someone@acme.io; else echo acme-prod; fi\n')
+    fake.chmod(0o755)
+    result = setup_check.gcp_login(str(fake))
+    assert result == {"logged_in": True, "default_project": "acme-prod"}        # no account names returned
+
+
+def test_gcloud_without_login_is_not_ready():
+    result = setup_check.gcp_login("/usr/bin/true")
+    assert result["logged_in"] is False and result["fix"] == "gcloud auth login"
 
 
 # ---------------------------------------------------------------- compare_runs

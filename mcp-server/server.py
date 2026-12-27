@@ -17,10 +17,11 @@ Tools:
   - compare_runs:        new / fixed / still open since the last export
   - capture_github_screenshots: optional dated screenshots of the GitHub pages
   - collect_aws_evidence: read-only SOC 2 / ISO 27001 evidence from AWS
+  - collect_gcp_evidence: read-only SOC 2 / ISO 27001 evidence from Google Cloud
   - build_evidence_index: one index mapping the auditor's requests to the evidence files
 
 Tools are thin wrappers: the real work lives in scanners.py, exporters.py,
-github_evidence.py, screenshots.py, setup_check.py, run_history.py and
+github_evidence.py, aws_evidence.py, gcp_evidence.py, screenshots.py, setup_check.py, run_history.py and
 evidence_index.py.
 """
 
@@ -37,6 +38,7 @@ import branding
 import documents
 import evidence_index
 import exporters
+import gcp_evidence
 import github_evidence
 import run_history
 import scanners
@@ -413,6 +415,31 @@ def collect_aws_evidence(
     try:
         return aws_evidence.collect(require_absolute(results_dir), profile, regions)
     except (aws_evidence.AwsError, ValueError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def collect_gcp_evidence(results_dir: str, project: str | None = None) -> dict:
+    """Collect read-only SOC 2 / ISO 27001 evidence from a Google Cloud project
+    with the user's gcloud login. Checks GC1-GC17: personal Gmail accounts in
+    IAM, owners and editors (access review), admin roles on service accounts,
+    project-wide service account impersonation, old service account keys,
+    unrestricted API keys, Data Access audit logs, log retention, alerts on IAM
+    changes, public buckets, uniform bucket-level access, Cloud SQL public
+    access / backups / SSL, firewall rules open to the internet on admin or
+    database ports, the default network, VPC flow logs, VMs with the default
+    service account or full API access, OS Login. Only list / describe /
+    get-iam-policy commands, always with --quiet (gcloud never enables an API).
+    Writes <results_dir>/evidence/gcp/<date>/ (raw responses, summary.md,
+    SHA-256 manifest) and appends to history.csv.
+
+    `project`: the project ID (ask the user; check_setup's gcp.default_project
+    is gcloud's default; None = that default). Returns each check's result and
+    `findings` (control failures plus an access-review item, stable IDs) to
+    pass unchanged to export_findings(kind="control-failures")."""
+    try:
+        return gcp_evidence.collect(require_absolute(results_dir), project)
+    except (gcp_evidence.GcpError, ValueError) as exc:
         raise ToolError(str(exc)) from exc
 
 

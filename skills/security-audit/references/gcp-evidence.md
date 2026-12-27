@@ -37,6 +37,9 @@ Call `collect_gcp_evidence` with `results_dir` (absolute) and `project`.
 - `not_applicable` with "API isn't enabled" means the project doesn't use that
   service (for example no Compute Engine): that's fine, not a gap.
 
+## 3b. Console screenshots (optional)
+Read `references/cloud-screenshots.md` and follow it with `cloud: "gcp"`.
+
 ## 4. Export failed checks
 `findings` holds the failed checks (`control-failure`) and an access-review
 item (`access-review`: who has Owner or Editor).

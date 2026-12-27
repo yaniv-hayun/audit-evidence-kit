@@ -322,6 +322,16 @@ Only the project's own IAM policy is read (not folder or organization roles),
 and 2-step verification for people lives in Google Workspace or Cloud
 Identity, so check it there.
 
+### Console screenshots (AWS and Google Cloud)
+
+Optional, like the GitHub ones: Claude opens the console page behind each
+check in **your own Chrome** (Claude in Chrome), where you're already signed
+in, and takes a screenshot. It never signs in for you and never clicks a
+setting. Each image gets a date strip below the page (time, who was signed
+in, account or project, URL), its SHA-256 in `manifest.json` and a link in
+`summary.md`; pages for checks that were n/a are skipped, and a page for
+another account or project is refused.
+
 ## Repository layout
 
 ```
@@ -342,6 +352,7 @@ skills/security-audit/
     github-evidence-workflow.yml  optional monthly evidence workflow
     aws-evidence.md           AWS evidence procedure and report template
     gcp-evidence.md           Google Cloud evidence procedure and report template
+    cloud-screenshots.md      optional AWS / Google Cloud console screenshots (Claude in Chrome)
 mcp-server/
   server.py            MCP tools (thin wrappers)
   scanners.py          runs the scanners, normalizes their output
@@ -353,6 +364,7 @@ mcp-server/
   gcp_evidence.py      read-only Google Cloud evidence collector (also a command-line tool)
   screenshots.py       optional dated screenshots (new browser or Claude in Chrome): page list, date strip, manifest
   capture_github.py    the browser part (Playwright, run in its own process)
+  cloud_screenshots.py optional AWS / Google Cloud console screenshots: page list, URL checks, date strip, manifest
   setup_check.py       which tools are installed, gh, AWS and gcloud logins
   run_history.py       run snapshots and "since last run" comparison
   evidence_index.py    evidence index: auditor requests mapped to the evidence files
@@ -411,6 +423,7 @@ before running it:
 | Nothing | gitleaks | Runs fully offline |
 | Nothing (download only) | Your company website, only if you give its URL for branding | Fetches the homepage and logo images from your own machine; only images and colors are kept |
 | GitHub API requests (read-only), only if you choose GitHub evidence | **GitHub**, with your own `gh` login | Reads your repository's settings, PRs, commits and alert counts. Nothing is sent anywhere else. Secret-scanning alerts are never downloaded (the API returns the secrets in plain text) |
+| Nothing new (browser pages only), only if you choose AWS or Google Cloud console screenshots | **AWS / Google Cloud**, in your own Chrome via Claude in Chrome | Opens the console pages behind each check and captures them; the screenshots pass through Claude like any page Claude views in the extension |
 | Nothing new (browser pages only), only if you choose screenshots | **GitHub**, in a browser you sign in to yourself, or your own Chrome via Claude in Chrome | Opens your repository's settings and PR pages to capture them. With the new-browser option, Playwright and its browser are downloaded once from PyPI and Playwright's CDN. With Claude in Chrome, the screenshots pass through Claude like any page Claude views in the extension |
 | AWS API requests (read-only), only if you choose AWS evidence | **AWS**, with your own AWS CLI profile | Reads account settings (IAM, CloudTrail, GuardDuty, S3, EC2, RDS, Backup). Only list, describe and get calls; no key values, bucket policies or parameter values are read |
 | Google Cloud API requests (read-only), only if you choose Google Cloud evidence | **Google Cloud**, with your own gcloud login | Reads the project's IAM policy, service accounts, logging, storage, Cloud SQL and Compute Engine settings. Only list, describe and get-iam-policy commands; no key material or secret values are read |

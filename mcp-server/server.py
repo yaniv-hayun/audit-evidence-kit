@@ -18,6 +18,7 @@ Tools:
   - capture_github_screenshots: optional dated screenshots of the GitHub pages
   - collect_aws_evidence: read-only SOC 2 / ISO 27001 evidence from AWS
   - collect_gcp_evidence: read-only SOC 2 / ISO 27001 evidence from Google Cloud
+  - plan_cloud_screenshots / add_cloud_screenshots: dated AWS / Google Cloud console screenshots (Claude in Chrome)
   - build_evidence_index: one index mapping the auditor's requests to the evidence files
 
 Tools are thin wrappers: the real work lives in scanners.py, exporters.py,
@@ -35,6 +36,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 import aws_evidence
 import branding
+import cloud_screenshots
 import documents
 import evidence_index
 import exporters
@@ -521,9 +523,9 @@ def plan_github_screenshots(results_dir: str, pr_numbers: list[int] | None = Non
 
 
 class ChromeShot(TypedDict):
-    name: str                    # page name from plan_github_screenshots
+    name: str                    # page name from plan_github_screenshots / plan_cloud_screenshots
     file: str                    # absolute path of the saved screenshot (PNG or JPEG)
-    url: NotRequired[str]        # the github.com URL actually captured (default: the page's first URL)
+    url: NotRequired[str]        # the URL actually captured (default: the page's first URL)
     captured_at: NotRequired[str]  # UTC, e.g. 2026-12-13T20:36:01Z (default: now)
 
 
@@ -550,6 +552,52 @@ def add_github_screenshots(
     try:
         return screenshots.add_external(require_absolute(results_dir), github_user, list(shots), list(skipped or []))
     except screenshots.ScreenshotError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def plan_cloud_screenshots(results_dir: str, cloud: Literal["aws", "gcp"]) -> dict:
+    """For dated screenshots of the AWS or Google Cloud CONSOLE pages behind
+    each check, taken in the user's own Chrome with Claude in Chrome (they are
+    already signed in there; never type a password or approve a prompt).
+    Returns the pages to capture for the latest collect_aws_evidence /
+    collect_gcp_evidence run, in order, each with a `name`, `check`, `urls`
+    and what it `shows`; checks that were n/a in that run are left out.
+    `ready_check_js` returns "waiting" while the console needs the person
+    (sign-in, SSO, MFA) and "ready" after: tell the user once, poll it every
+    few seconds and continue by yourself. Take every screenshot at full size
+    (no `scale`): add_cloud_screenshots refuses images under `min_width` px.
+    Only open and screenshot pages: never click a setting. results_dir must
+    be absolute."""
+    try:
+        return cloud_screenshots.plan(require_absolute(results_dir), cloud)
+    except cloud_screenshots.ScreenshotError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def add_cloud_screenshots(
+    results_dir: str,
+    cloud: Literal["aws", "gcp"],
+    signed_in_as: str,
+    shots: list[ChromeShot],
+    skipped: list[SkippedPage] | None = None,
+) -> dict:
+    """Add console screenshots taken with Claude in Chrome to the latest AWS or
+    Google Cloud evidence folder: copied as PNG into screenshots/, a date
+    strip added below each page (time, who is signed in, account or project,
+    URL, method), SHA-256 hashes in manifest.json and links in summary.md.
+    `signed_in_as`: the user or role the console shows as signed in. `shots`
+    use the page names from plan_cloud_screenshots; each `url` must be a
+    console page (AWS: *.console.aws.amazon.com; Google Cloud:
+    console.cloud.google.com for the same project). List pages you couldn't
+    capture in `skipped` with the reason. Images narrower than 1000px are
+    refused (nothing is saved): retake them without `scale`. results_dir must
+    be absolute."""
+    try:
+        return cloud_screenshots.add_external(require_absolute(results_dir), cloud, signed_in_as, list(shots),
+                                              list(skipped or []))
+    except cloud_screenshots.ScreenshotError as exc:
         raise ToolError(str(exc)) from exc
 
 

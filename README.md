@@ -8,8 +8,8 @@
 
 A Claude Code plugin that collects **SOC 2 / ISO 27001 evidence from GitHub**
 (branch protection, PR approvals, direct pushes, 2FA, Dependabot, secret
-scanning, rule bypasses) **and AWS** (root and user MFA, access keys,
-CloudTrail, GuardDuty, public S3, encryption, open ports, backups) **and Google
+scanning, rule bypasses), **AWS** (root and user MFA, access keys,
+CloudTrail, GuardDuty, public S3, encryption, open ports, backups) and **Google
 Cloud** (IAM owners, service account keys, audit logs, public buckets, Cloud
 SQL, firewall rules), assesses your readiness, writes branded policies,
 and audits your code for security vulnerabilities, all mapped to **SOC 2 and
@@ -120,7 +120,7 @@ Claude first asks what you want. You can pick **more than one**:
 | Option | What happens | Output |
 |---|---|---|
 | **Security scan** | 4 scanners + Claude's review of your code | `security-audit-report.md`, `security-findings*.csv` |
-| **GitHub evidence** | Read-only checks of your repository's GitHub settings and history (see [below](#github-evidence)), with every API response saved and hashed | `github-evidence-report.md`, `evidence/github/`, `control-failures*.csv` |
+| **GitHub and cloud evidence** | Read-only checks, with every response saved and hashed. Claude then asks where from (one or more): **GitHub** (your repository's settings and history, see [below](#github-evidence)), **AWS** (an account, through your AWS CLI login, see [AWS evidence](#aws-evidence)), **Google Cloud** (a project, through your gcloud login, see [Google Cloud evidence](#google-cloud-evidence)) | `github-evidence-report.md`, `aws-evidence-report.md`, `gcp-evidence-report.md`, `evidence/<github, aws or gcp>/`, `control-failures*.csv` |
 | **SOC 2 Type II readiness** | A company questionnaire (roles, HR, access, engineering, vendors...), then a gap analysis against the Trust Services Criteria | `readiness-report.md`, `readiness-gaps*.csv`, `company-profile.md` |
 | **ISO 27001 readiness** | The same questionnaire plus ISO-specific questions (ISMS scope, Statement of Applicability, internal audit, management review) | Same files, mapped to ISO clauses and Annex A |
 

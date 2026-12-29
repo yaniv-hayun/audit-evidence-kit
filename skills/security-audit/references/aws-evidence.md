@@ -35,6 +35,9 @@ list they typed).
   say that the AWS managed policy **SecurityAudit** (or **ReadOnlyAccess**)
   on that user or role gives the plugin everything it reads.
 
+## 3b. Console screenshots (optional)
+Read `references/cloud-screenshots.md` and follow it with `cloud: "aws"`.
+
 ## 4. Export failed checks
 `findings` holds the failed checks (`control-failure`) and access-review
 items (`access-review`: who has AdministratorAccess, unused IAM users).

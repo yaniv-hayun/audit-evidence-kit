@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   test:
-    # macOS: the documented platform, and every scanner has a Homebrew bottle.
-    runs-on: macos-latest
+    # Linux: GitHub's macOS runners are often at capacity and the job never starts.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -20,7 +20,10 @@ jobs:
           persist-credentials: false
 
       - name: Install uv and the scanners
-        run: brew install uv gitleaks semgrep osv-scanner trivy
+        # Homebrew is preinstalled on the Ubuntu runner, but not on PATH.
+        run: |
+          echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+          /home/linuxbrew/.linuxbrew/bin/brew install uv gitleaks semgrep osv-scanner trivy
 
       - name: Check every scanner is installed
         # The scanner tests skip when a scanner is missing; in CI that must fail instead.

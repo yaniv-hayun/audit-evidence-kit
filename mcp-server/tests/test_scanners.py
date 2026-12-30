@@ -32,10 +32,12 @@ def test_no_unclassified_findings(full_scan):
 
 
 @needs_scanners
-def test_all_five_vulnerable_packages_survive_dedupe(full_scan):
+def test_all_vulnerable_packages_survive_dedupe(full_scan):
     # Regression: line=None used to merge every package into one finding.
+    # certifi is left out: nothing caps its version, so the scanner may resolve
+    # it to a release with no known CVEs. The others are pinned or capped by requests.
     pkgs = {f["evidence"].split("==")[0] for f in full_scan["findings"] if f["issue_type"] == "vulnerable-dependency"}
-    assert {"flask", "requests", "urllib3", "idna", "certifi"} <= pkgs
+    assert {"flask", "requests", "urllib3", "idna"} <= pkgs
 
 
 @needs_scanners
